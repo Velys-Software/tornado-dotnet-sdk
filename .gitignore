@@ -1,0 +1,11 @@
+bin/
+obj/
+artifacts/
+TestResults/
+*.nupkg
+*.snupkg
+*.user
+.vs/
+.idea/
+
+/NOTES.md

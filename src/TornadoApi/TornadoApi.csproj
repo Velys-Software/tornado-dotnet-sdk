@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>12</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Deterministic>true</Deterministic>
+    <RootNamespace>TornadoApi</RootNamespace>
+    <AssemblyName>TornadoApi</AssemblyName>
+  </PropertyGroup>
+
+  <PropertyGroup Label="Package">
+    <PackageId>TornadoApi</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>Tornado API</Authors>
+    <Company>Velys Software</Company>
+    <Product>Tornado API .NET SDK</Product>
+    <Title>Tornado API .NET SDK</Title>
+    <Description>Official .NET SDK for Tornado API. Send a YouTube or Spotify URL; the video or audio file is delivered to your own storage. Jobs, bulk submission, batches, metadata, usage and webhook verification. Documentation: https://docs.tornadoapi.io</Description>
+    <Copyright>Copyright (c) 2026 Velys Software</Copyright>
+    <PackageProjectUrl>https://tornadoapi.io</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Velys-Software/tornado-dotnet-sdk</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>tornado;tornadoapi;youtube;spotify;podcast;video;audio;downloader;media;api;sdk;client;webhook</PackageTags>
+    <PackageReleaseNotes>First release (0.1.0). Documentation: https://docs.tornadoapi.io</PackageReleaseNotes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TornadoApi.Tests" />
+  </ItemGroup>
+
+</Project>
