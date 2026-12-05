@@ -33,7 +33,7 @@ using TornadoApi;
 
 using var tornado = new TornadoClient(Environment.GetEnvironmentVariable("TORNADO_API_KEY")!);
 
-var created = await tornado.CreateJobAsync(new CreateJobRequest("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+var created = await tornado.CreateJobAsync(new CreateJobRequest("https://www.youtube.com/watch?v=VIDEO_ID")
 {
     Format = "mp4",
     MaxResolution = "1080",
@@ -240,6 +240,10 @@ To use `IHttpClientFactory` or your own handlers, pass an `HttpClient` to `new T
 - The API key is sent only in the `x-api-key` header. It never appears in exception messages or in `ToString()`, and the SDK writes no logs.
 - The `HttpClient` created by the SDK does not follow redirects, so the key cannot be forwarded to another host.
 - Cookies sent for age-restricted videos (`CreateJobRequest.Cookies`) give access to a Google account: use a dedicated account.
+
+## Content and rights
+
+Only submit content you own, have licensed, or are otherwise authorized to use. A public URL does not grant the right to copy or reuse its content. Use of the API is subject to the [Terms of Service](https://tornadoapi.io/terms) and the [Acceptable Use Policy](https://tornadoapi.io/acceptable-use). Rights holders can report content at [tornadoapi.io/notice-and-takedown](https://tornadoapi.io/notice-and-takedown).
 
 ## License
 
