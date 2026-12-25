@@ -1,8 +1,8 @@
 # Tornado .NET SDK reference
 
-Describes the source at commit `03c172c` (2026-12-25).
+Describes version 0.1.0 of the SDK.
 
-This page lists the whole public surface of the SDK. For a guided introduction, read the [README](README.md). For the meaning of every API field, read the [API documentation](https://docs.tornadoapi.io).
+This page lists the main types and methods of the SDK. For a guided introduction, read the [README](README.md). For the meaning of every API field, read the [API documentation](https://docs.tornadoapi.io).
 
 ## Contents
 
@@ -54,7 +54,7 @@ using var custom = new TornadoClient(new TornadoClientOptions
 | `MaxRetryDelay` | 60 seconds | Longest wait |
 | `RetryJobCreationOnServerError` | `false` | Also retry creation calls after an ambiguous failure |
 
-The options are copied when the client is created. A second constructor argument accepts your own `HttpClient`; configure it not to follow redirects. The client is disposable. `ToString()` never shows the key. The SDK reads no environment variable by itself.
+The options are copied when the client is created. A second constructor argument accepts your own `HttpClient`; configure it not to follow redirects. Its own `Timeout` (100 seconds by default in .NET) also applies. The client is disposable. `ToString()` never shows the key. The SDK reads no environment variable by itself.
 
 ## Methods
 
@@ -79,7 +79,7 @@ Every method takes an optional `CancellationToken` last and returns a `Task`.
 | `GetSpotifyShowHasVideoAsync(string showId)` | `GET /spotify/show/{id}/hasVideo` | `SpotifyShowVideoInfo` |
 | `GetUsageAsync()` | `GET /usage` | `Usage` |
 
-`ListJobsOptions` has `Limit`, `Offset` and `Status`. `CreateJobResponse.IsBatch` tells whether the URL created a batch, and `JobIds` lists every job in both cases. Response classes keep unknown fields in `AdditionalProperties`.
+`ListJobsOptions` has `Limit`, `Offset` and `Status`. `CreateJobResponse.IsBatch` tells whether the URL created a batch, and `JobIds` lists every job in both cases. Most response classes keep unknown fields in `AdditionalProperties`; `JobList` and `ClipFile` do not.
 
 The SDK does not manage account settings (saved destinations, notifications); use the dashboard.
 
@@ -93,20 +93,20 @@ Set these properties in the initializer of `CreateJobRequest(url)` or `CreateBul
 | `VideoCodec` | `video_codec` | yes | `copy`, `h264`, `h265`, `hevc`, `vp9`, `vp8` |
 | `AudioCodec` | `audio_codec` | yes | `copy`, `aac`, `opus`, `mp3`, `vorbis` |
 | `AudioBitrate` | `audio_bitrate` | yes | Audio bitrate, for example `192k` |
-| `VideoQuality` | `video_quality` | yes | CRF value, 0 to 51 |
+| `VideoQuality` | `video_quality` | yes | CRF value, 0 to 51 (lower is better); used only when the video codec is not `copy` |
 | `QualityPreset` | `quality_preset` | yes | `highest`, `high`, `medium`, `low`, `lowest` |
 | `MaxResolution` | `max_resolution` | yes | `best`, `2160`, `1440`, `1080`, `720`, `480`, `360`, `240`, `144`, `lowest` |
 | `Filename` | `filename` | per item | Output file name; for bulk, set it on each item |
 | `Folder` | `folder` | yes | Folder prefix of the delivered file |
 | `AudioOnly` | `audio_only` | yes | Deliver audio only; set the format explicitly |
 | `DownloadSubtitles` | `download_subtitles` | yes | Also deliver subtitles |
-| `DownloadThumbnail` | `download_thumbnail` | yes | Also deliver the thumbnail |
+| `DownloadThumbnail` | `download_thumbnail` | yes | Also deliver the thumbnail. Do not rely on it for YouTube: the job can complete without one |
 | `ClipStart` | `clip_start` | yes | Start of a single clip, for example `00:01:30` |
 | `ClipEnd` | `clip_end` | yes | End of a single clip |
-| `Clips` | `clips` | no | Several clips (1 to 100) from one source; replaces the single clip fields |
+| `Clips` | `clips` | no | Several clips (1 to 100) from one source; cannot be combined with the single clip fields |
 | `LiveRecording` | `live_recording` | yes | Record a live stream |
 | `LiveFromStart` | `live_from_start` | yes | Record the live stream from its beginning |
-| `MaxDuration` | `max_duration` | yes | Maximum duration, in seconds |
+| `MaxDuration` | `max_duration` | yes | Maximum recording time of a live stream, in seconds. On-demand videos are delivered, and billed, in full |
 | `WaitForVideo` | `wait_for_video` | yes | Wait for a scheduled stream |
 | `WebhookUrl` | `webhook_url` | yes | URL that receives the job notifications |
 | `EnableProgressWebhook` | `enable_progress_webhook` | no | Also send `progress` notifications |
@@ -133,8 +133,8 @@ The main properties of `Job` are:
 | `Id` | Job ID |
 | `Status` | Current status, see [Waiting for completion](#waiting-for-completion) |
 | `Step` | Processing step while the job runs |
-| `S3Url` | Delivery URL of the main file; use it unchanged, query string included |
-| `S3Key` | Storage key of the main file |
+| `S3Url` | Delivery URL of the main file; use it unchanged, query string included. Filled by `GetJobAsync` and `WaitForJobAsync`, empty in `ListJobsAsync` |
+| `S3Key` | Storage key of the main file. Filled by `ListJobsAsync` only, empty after `GetJobAsync` and `WaitForJobAsync` |
 | `SubtitleUrl` | Delivery URL of the subtitles |
 | `ThumbnailUrl` | Delivery URL of the thumbnail |
 | `ClipFiles` | One entry per clip, in request order |
@@ -180,7 +180,7 @@ Use `Timeout.InfiniteTimeSpan` to wait without a limit. When the time is over, `
 A bulk request and a batch are different things:
 
 - A **bulk request** submits 1 to 100 URLs that share the same options. Its `batch_id` groups the jobs, but it cannot be read with `GET /batch/{id}`: follow each returned job ID. The API can accept only part of the list: compare the returned total with the number of URLs you sent. `rejected_jobs` in the response then gives the refused positions, from 0. Read it in `AdditionalProperties`.
-- A **batch** is created by the API when the URL of a job is a playlist, a channel or a Spotify show. It has its own status and counters.
+- A **batch** is created by the API when the URL of a job is a playlist, a channel or a Spotify show. It has its own status and counters. A video link that also names a playlist (`watch?v=…&list=PL…`) counts as a playlist: every video is downloaded, and each one is billed.
 
 | Batch status | Meaning |
 |---|---|
@@ -223,13 +223,19 @@ Branch on the status and on the failure kind, not on the text of the error.
 
 The option is `RetryJobCreationOnServerError`. Turning it on can create a job twice.
 
+This table describes the retries made by the SDK. When a connection drops, .NET can also send a request without a body again by itself, in addition to `MaxRetries`. In version 0.1.0 this includes `RetryJobAsync`: one call can reach the API several times and create several billed jobs. After a network error on `RetryJobAsync`, look at `ListJobsAsync`.
+
 The wait doubles at each attempt, with up to 20% of random jitter. `Retry-After` is a minimum. When it is longer than `MaxRetryDelay`, the exception is thrown at once.
 
 The internal HTTP client does not follow redirects.
 
+**Before you submit again after an error:** an error without a response does not prove that nothing was created. The API can keep creating jobs, for example for a long channel, after the client gave up. Look at `ListJobsAsync` first, because a second submission is downloaded and billed too.
+
+The end of a wait does not stop the job: it continues on the server. [Cancelling a job](https://docs.tornadoapi.io/api-reference/jobs/cancel) while it downloads is billed for the data already downloaded.
+
 ## Webhooks
 
-Tornado has two families of notifications. Endpoints created for an organization in the dashboard can carry a shared key in the `X-Tornado-Webhook-Key` header. Notifications sent to the `webhook_url` of a job can carry an `X-Tornado-Signature` header of the form `t=<unix-seconds>,v1=<hex-hmac>` when signing is enabled for your key.
+Tornado has two families of notifications. Endpoints created for an organization in the dashboard use one of two modes, chosen there: a shared key in the `X-Tornado-Webhook-Key` header, or an HMAC signature in `X-Tornado-Signature`. In signature mode the shared key is not sent, so check the mode of your endpoint first. Notifications sent to the `webhook_url` of a job can carry an `X-Tornado-Signature` header of the form `t=<unix-seconds>,v1=<hex-hmac>` when signing is enabled for your key.
 
 | Family | Event | Sent when |
 |---|---|---|
@@ -293,9 +299,13 @@ var bulk = await tornado.CreateBulkJobsAsync(new CreateBulkJobsRequest(new[]
     Folder = "my-folder",
 });
 Console.WriteLine(string.Join(", ", bulk.JobIds));
+if (bulk.TotalJobs < 2)
+{
+    Console.Error.WriteLine("Some URLs were refused");
+}
 ```
 
-Verify an organization webhook:
+Verify an organization webhook (endpoint in shared key mode):
 
 ```csharp
 using TornadoApi.Webhooks;
