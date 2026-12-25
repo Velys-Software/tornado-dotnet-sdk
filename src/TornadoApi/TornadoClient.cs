@@ -80,8 +80,8 @@ public sealed class TornadoClient : IDisposable
     /// If its handlers retry requests, exclude <c>POST</c> and <c>DELETE</c>: they send the request again below this
     /// client, which cannot prevent it. Each repeated <c>POST</c> can create and bill another job, and a repeated
     /// <c>DELETE</c> can report a successful cancellation as a 400. With <c>AddStandardResilienceHandler</c>, call
-    /// <c>options.Retry.DisableForUnsafeHttpMethods()</c> (<c>Microsoft.Extensions.Http.Resilience</c> 9.1 or later). This
-    /// client already retries what is safe to repeat.
+    /// <c>options.Retry.DisableForUnsafeHttpMethods()</c> (<c>Microsoft.Extensions.Http.Resilience</c> 9.8 or later: older
+    /// versions still repeat a <c>POST</c> after a network failure). This client already retries what is safe to repeat.
     /// </para>
     /// </remarks>
     /// <param name="options">Settings; <see cref="TornadoClientOptions.ApiKey"/> is required.</param>
@@ -491,9 +491,9 @@ public sealed class TornadoClient : IDisposable
                 try
                 {
                     using var request = CreateRequest(method, uri, body);
-                    if (body is null && retryClass == RetryClass.CreatesJobs)
+                    if (body is null && (retryClass == RetryClass.CreatesJobs || onRepeatRefused is not null))
                     {
-                        // Without a content, SocketsHttpHandler itself sends the POST again when the connection closes early.
+                        // Without a content, SocketsHttpHandler itself sends the request again when the connection closes early.
                         request.Content = new ByteArrayContent(Array.Empty<byte>());
                     }
 

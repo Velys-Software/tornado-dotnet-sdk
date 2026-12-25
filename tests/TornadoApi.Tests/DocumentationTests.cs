@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
@@ -19,6 +20,16 @@ public class DocumentationTests
         Assert.Contains($"--version {TornadoClient.SdkVersion}\n", readme.ReplaceLineEndings("\n"));
         Assert.All(versions, version => Assert.Equal(TornadoClient.SdkVersion, version));
         Assert.Equal(TornadoClient.SdkVersion, typeof(TornadoClient).Assembly.GetName().Version!.ToString(3));
+    }
+
+    [Fact]
+    public void TheReadmeNamesTheTestedVersionOfTheResiliencePackage()
+    {
+        var readme = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "README.md"));
+        var tested = FileVersionInfo.GetVersionInfo(
+            typeof(Microsoft.Extensions.Http.Resilience.HttpRetryStrategyOptions).Assembly.Location).ProductVersion!;
+
+        Assert.Contains($"(version {string.Join('.', tested.Split('.')[..2])} or later;", readme);
     }
 
     [Theory]

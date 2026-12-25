@@ -260,7 +260,7 @@ using var tornado = new TornadoClient(new TornadoClientOptions
 
 To use `IHttpClientFactory` or your own handlers, pass an `HttpClient` to `new TornadoClient(options, httpClient)`. The SDK adds its headers to each request and never changes the client's default headers.
 
-If your handlers retry requests, exclude `POST` and `DELETE`. They send the request again below the SDK, which cannot prevent it: each repeated `POST` can create and bill another job, and a repeated `DELETE` can report a successful cancellation as a 400. With `AddStandardResilienceHandler` from `Microsoft.Extensions.Http.Resilience` (version 9.1 or later; older ones do not have this setting, so leave the handler out):
+If your handlers retry requests, exclude `POST` and `DELETE`. They send the request again below the SDK, which cannot prevent it: each repeated `POST` can create and bill another job, and a repeated `DELETE` can report a successful cancellation as a 400. With `AddStandardResilienceHandler` from `Microsoft.Extensions.Http.Resilience` (version 9.8 or later; older ones still repeat a `POST` after a network failure, so leave the handler out):
 
 ```csharp
 using Microsoft.Extensions.Http.Resilience;

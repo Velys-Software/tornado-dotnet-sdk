@@ -212,7 +212,7 @@ public class RequestTests
         Assert.Equal((HttpMethod.Post, "/jobs/j1/retry"), (r[1].Method, r[1].Uri.AbsolutePath));
         Assert.Equal("", r[1].Body);
         Assert.Equal((HttpMethod.Delete, "/jobs/j1/file"), (r[2].Method, r[2].Uri.AbsolutePath));
-        Assert.Null(r[2].Body);
+        Assert.Equal("", r[2].Body);
         Assert.Equal((HttpMethod.Patch, "/batch/b1/jobs"), (r[3].Method, r[3].Uri.AbsolutePath));
         Assert.Equal("""{"renames":[{"job_id":"j1","filename":"01 - Introduction"}]}""", r[3].Body);
         Assert.Equal((HttpMethod.Post, "/batch/b1/start"), (r[4].Method, r[4].Uri.AbsolutePath));

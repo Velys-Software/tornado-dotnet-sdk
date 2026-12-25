@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Http.Resilience;
 using Xunit;
 
 namespace TornadoApi.Tests;
@@ -116,7 +118,7 @@ public sealed class LocalServerTests : IDisposable
     [InlineData("retry")]
     public async Task ConnectionClosedWithoutAnAnswerDoesNotSendJobCreationTwice(string call)
     {
-        using var server = new RawServer(answer: "");
+        using var server = new RawServer("");
         using var client = NewClient(o => o.BaseAddress = server.BaseAddress);
 
         await Assert.ThrowsAsync<TornadoConnectionException>(() => CreateAsync(client, call));
@@ -132,7 +134,7 @@ public sealed class LocalServerTests : IDisposable
     public async Task AConfirmedCreationIsNeverSentAgain(string call, bool connectionIsCut)
     {
         using var server = new RawServer(
-            "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n{\"job_id\":\"5", connectionIsCut);
+            ["HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n{\"job_id\":\"5"], connectionIsCut);
         using var client = NewClient(o =>
         {
             o.BaseAddress = server.BaseAddress;
@@ -149,21 +151,88 @@ public sealed class LocalServerTests : IDisposable
         Assert.Contains("ID", error.Message);
     }
 
+    [Fact]
+    public async Task AJobCancelledByALostAttemptIsReportedAsCancelled()
+    {
+        using var server = new RawServer(
+            "", Answer(400, "{\"error\":\"Job cannot be cancelled (already finished)\"}"),
+            Answer(200, "{\"id\":\"j1\",\"url\":\"u\",\"status\":\"Cancelled\"}"));
+        using var client = NewClient(o =>
+        {
+            o.BaseAddress = server.BaseAddress;
+            o.InitialRetryDelay = TimeSpan.FromMilliseconds(1);
+        });
+
+        var result = await client.CancelJobAsync("j1");
+
+        Assert.Equal("cancelled", result.Status);
+        Assert.Equal(3, server.Requests);
+    }
+
+    [Fact]
+    public async Task AFileDeletedByALostAttemptIsReportedAsALostAnswer()
+    {
+        using var server = new RawServer("", Answer(400, "{\"error\":\"Job has no file to delete\"}"));
+        using var client = NewClient(o =>
+        {
+            o.BaseAddress = server.BaseAddress;
+            o.InitialRetryDelay = TimeSpan.FromMilliseconds(1);
+        });
+
+        await Assert.ThrowsAsync<TornadoConnectionException>(() => client.DeleteJobFileAsync("j1"));
+
+        Assert.Equal(2, server.Requests);
+    }
+
+    [Theory]
+    [InlineData("create")]
+    [InlineData("bulk")]
+    [InlineData("retry")]
+    [InlineData("cancel")]
+    public async Task TheResilienceHandlerOfTheReadmeDoesNotRepeatTheRequest(string call)
+    {
+        using var server = new RawServer("");
+        // The example of the README, without what does not matter here.
+        var services = new ServiceCollection();
+        services.AddHttpClient("tornado")
+            .AddStandardResilienceHandler(options => options.Retry.DisableForUnsafeHttpMethods());
+        using var provider = services.BuildServiceProvider();
+        using var client = new TornadoClient(
+            new TornadoClientOptions { ApiKey = Harness.ApiKey, BaseAddress = server.BaseAddress, MaxRetries = 0 },
+            provider.GetRequiredService<IHttpClientFactory>().CreateClient("tornado"));
+
+        await Assert.ThrowsAsync<TornadoConnectionException>(() => CreateAsync(client, call));
+
+        Assert.Equal(1, server.Requests);
+    }
+
+    private static string Answer(int status, string json) =>
+        $"HTTP/1.1 {status} Status\r\nContent-Type: application/json\r\nContent-Length: {json.Length}\r\nConnection: close\r\n\r\n{json}";
+
     private static Task CreateAsync(TornadoClient client, string call) => call switch
     {
         "create" => client.CreateJobAsync("https://youtu.be/x"),
         "bulk" => client.CreateBulkJobsAsync(new CreateBulkJobsRequest(new[] { "https://youtu.be/x" })),
+        "cancel" => client.CancelJobAsync("j1"),
         _ => client.RetryJobAsync("j1"),
     };
 
-    /// <summary>Reads one request per connection, sends a raw answer (possibly incomplete), then closes or stalls.</summary>
+    /// <summary>
+    /// Reads one request per connection, sends the next raw answer (possibly incomplete; the last one repeats), then
+    /// closes or stalls.
+    /// </summary>
     private sealed class RawServer : IDisposable
     {
         private readonly TcpListener _tcp = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _stop = new();
         private int _requests;
 
-        public RawServer(string answer, bool closeAfterAnswer = true)
+        public RawServer(params string[] answers)
+            : this(answers, closeAfterAnswer: true)
+        {
+        }
+
+        public RawServer(string[] answers, bool closeAfterAnswer)
         {
             _tcp.Start();
             BaseAddress = new Uri($"http://127.0.0.1:{((IPEndPoint)_tcp.LocalEndpoint).Port}/");
@@ -171,7 +240,7 @@ public sealed class LocalServerTests : IDisposable
             {
                 while (true)
                 {
-                    _ = ServeAsync(await _tcp.AcceptTcpClientAsync(_stop.Token), answer, closeAfterAnswer);
+                    _ = ServeAsync(await _tcp.AcceptTcpClientAsync(_stop.Token), answers, closeAfterAnswer);
                 }
             });
         }
@@ -186,7 +255,7 @@ public sealed class LocalServerTests : IDisposable
             _tcp.Stop();
         }
 
-        private async Task ServeAsync(TcpClient connection, string answer, bool closeAfterAnswer)
+        private async Task ServeAsync(TcpClient connection, string[] answers, bool closeAfterAnswer)
         {
             using (connection)
             {
@@ -204,7 +273,7 @@ public sealed class LocalServerTests : IDisposable
                     text += Encoding.ASCII.GetString(buffer, 0, read);
                 }
 
-                Interlocked.Increment(ref _requests);
+                var answer = answers[Math.Min(Interlocked.Increment(ref _requests), answers.Length) - 1];
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(answer), _stop.Token);
                 if (!closeAfterAnswer)
                 {
