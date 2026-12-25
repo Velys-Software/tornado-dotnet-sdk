@@ -1,5 +1,7 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
+using System.Text.RegularExpressions;
 using Xunit;
 
 namespace TornadoApi.Tests;
@@ -71,7 +73,7 @@ public sealed class LocalServerTests : IDisposable
         Assert.Equal("550e8400-e29b-41d4-a716-446655440000", response.JobId);
         Assert.Equal("POST", seen.Method);
         Assert.Equal("/jobs", seen.Path);
-        Assert.Equal("tornado-sdk-dotnet/0.1.0", seen.UserAgent);
+        Assert.Equal("tornado-sdk-dotnet/" + TornadoClient.SdkVersion, seen.UserAgent);
         Assert.Equal(Harness.ApiKey, seen.ApiKey);
         Assert.Equal("application/json", seen.ContentType);
         Assert.Equal("""{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ","format":"mp4","filename":"my-video"}""", seen.Body);
@@ -110,49 +112,113 @@ public sealed class LocalServerTests : IDisposable
 
     [Theory]
     [InlineData("create")]
+    [InlineData("bulk")]
     [InlineData("retry")]
     public async Task ConnectionClosedWithoutAnAnswerDoesNotSendJobCreationTwice(string call)
     {
-        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var requests = 0;
-        var server = Task.Run(async () =>
+        using var server = new RawServer(answer: "");
+        using var client = NewClient(o => o.BaseAddress = server.BaseAddress);
+
+        await Assert.ThrowsAsync<TornadoConnectionException>(() => CreateAsync(client, call));
+
+        Assert.Equal(1, server.Requests);
+    }
+
+    [Theory]
+    [InlineData("create", true)]
+    [InlineData("bulk", true)]
+    [InlineData("retry", true)]
+    [InlineData("create", false)]
+    public async Task AConfirmedCreationIsNeverSentAgain(string call, bool connectionIsCut)
+    {
+        using var server = new RawServer(
+            "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n{\"job_id\":\"5", connectionIsCut);
+        using var client = NewClient(o =>
         {
-            while (true)
+            o.BaseAddress = server.BaseAddress;
+            o.RequestTimeout = connectionIsCut ? TimeSpan.FromSeconds(30) : TimeSpan.FromSeconds(1);
+            o.InitialRetryDelay = TimeSpan.FromMilliseconds(1);
+            o.RetryJobCreationOnServerError = true;
+        });
+
+        var error = await Assert.ThrowsAnyAsync<TornadoException>(() => CreateAsync(client, call));
+
+        Assert.Equal(1, server.Requests);
+        Assert.IsType(connectionIsCut ? typeof(TornadoConnectionException) : typeof(TornadoRequestTimeoutException), error);
+        Assert.Contains("was created", error.Message);
+        Assert.Contains("ID", error.Message);
+    }
+
+    private static Task CreateAsync(TornadoClient client, string call) => call switch
+    {
+        "create" => client.CreateJobAsync("https://youtu.be/x"),
+        "bulk" => client.CreateBulkJobsAsync(new CreateBulkJobsRequest(new[] { "https://youtu.be/x" })),
+        _ => client.RetryJobAsync("j1"),
+    };
+
+    /// <summary>Reads one request per connection, sends a raw answer (possibly incomplete), then closes or stalls.</summary>
+    private sealed class RawServer : IDisposable
+    {
+        private readonly TcpListener _tcp = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        private int _requests;
+
+        public RawServer(string answer, bool closeAfterAnswer = true)
+        {
+            _tcp.Start();
+            BaseAddress = new Uri($"http://127.0.0.1:{((IPEndPoint)_tcp.LocalEndpoint).Port}/");
+            _ = Task.Run(async () =>
             {
-                using var connection = await listener.AcceptTcpClientAsync();
+                while (true)
+                {
+                    _ = ServeAsync(await _tcp.AcceptTcpClientAsync(_stop.Token), answer, closeAfterAnswer);
+                }
+            });
+        }
+
+        public Uri BaseAddress { get; }
+
+        public int Requests => Volatile.Read(ref _requests);
+
+        public void Dispose()
+        {
+            _stop.Cancel();
+            _tcp.Stop();
+        }
+
+        private async Task ServeAsync(TcpClient connection, string answer, bool closeAfterAnswer)
+        {
+            using (connection)
+            {
                 var stream = connection.GetStream();
                 var buffer = new byte[4096];
                 var text = "";
-                while (!text.Contains("\r\n\r\n") || (call == "create" && !text.EndsWith('}')))
+                while (!IsComplete(text))
                 {
-                    var read = await stream.ReadAsync(buffer);
+                    var read = await stream.ReadAsync(buffer, _stop.Token);
                     if (read == 0)
                     {
-                        break;
+                        return;
                     }
 
                     text += Encoding.ASCII.GetString(buffer, 0, read);
                 }
 
-                Interlocked.Increment(ref requests);
+                Interlocked.Increment(ref _requests);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(answer), _stop.Token);
+                if (!closeAfterAnswer)
+                {
+                    await Task.Delay(Timeout.Infinite, _stop.Token);
+                }
             }
-        });
-        using var client = NewClient(o => o.BaseAddress = new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/"));
+        }
 
-        await Assert.ThrowsAsync<TornadoConnectionException>(async () =>
+        private static bool IsComplete(string request)
         {
-            if (call == "create")
-            {
-                await client.CreateJobAsync("https://youtu.be/x");
-            }
-            else
-            {
-                await client.RetryJobAsync("j1");
-            }
-        });
-        listener.Stop();
-
-        Assert.Equal(1, Volatile.Read(ref requests));
+            var headersEnd = request.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+            var length = Regex.Match(request, @"Content-Length: (\d+)");
+            return headersEnd >= 0
+                && request.Length >= headersEnd + 4 + (length.Success ? int.Parse(length.Groups[1].Value) : 0);
+        }
     }
 }

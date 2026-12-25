@@ -18,7 +18,7 @@ public class RequestTests
         Assert.Equal(HttpMethod.Get, request.Method);
         Assert.Equal("https://api.example.test/usage", request.Uri.ToString());
         Assert.Equal(Harness.ApiKey, request.Header("x-api-key"));
-        Assert.Equal("tornado-sdk-dotnet/0.1.0", request.Header("User-Agent"));
+        Assert.Equal("tornado-sdk-dotnet/" + TornadoClient.SdkVersion, request.Header("User-Agent"));
         Assert.Equal("application/json", request.Header("Accept"));
         Assert.Null(request.Body);
     }

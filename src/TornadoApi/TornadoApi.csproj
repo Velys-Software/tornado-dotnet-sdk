@@ -15,7 +15,7 @@
 
   <PropertyGroup Label="Package">
     <PackageId>TornadoApi</PackageId>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <Authors>Tornado API</Authors>
     <Company>Velys Software</Company>
     <Product>Tornado API .NET SDK</Product>
@@ -28,7 +28,7 @@
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>tornado;tornadoapi;youtube;spotify;podcast;video;audio;downloader;media;api;sdk;client;webhook</PackageTags>
-    <PackageReleaseNotes>First release (0.1.0). Documentation: https://docs.tornadoapi.io</PackageReleaseNotes>
+    <PackageReleaseNotes>$(Version): the SDK no longer sends a job creation twice by itself, waits stop at their limit with TornadoWaitTimeoutException, and content_notice, reencoding_notice and rejected_jobs are typed properties instead of AdditionalProperties entries. Documentation: https://docs.tornadoapi.io</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>

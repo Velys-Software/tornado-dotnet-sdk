@@ -25,7 +25,7 @@ public class ResponseTests
               "total_duration_ms": 8050,
               "file_size": 52428800,
               "native_video_codec": "avc1",
-              "download_strategy": "native",
+              "download_strategy": "primary",
               "cascade_total_attempts": 1,
               "requested_quality": "best",
               "actual_quality": "1080p",
@@ -39,6 +39,14 @@ public class ResponseTests
                 {"clip_start": "0", "clip_end": "30", "s3_key": "videos/a_1.mp4", "s3_url": "https://x/1", "file_size": 100},
                 {"clip_start": "60", "clip_end": "90", "s3_key": "videos/a_2.mp4", "s3_url": "https://x/2", "file_size": 200}
               ],
+              "content_notice": {
+                "code": "beginning_unavailable",
+                "message": "The file contains the end of this live replay only.",
+                "estimated_start_seconds": 33037.998,
+                "first_served_segment": 16519,
+                "delivered_seconds": 9862.002,
+                "source_duration_seconds": 42900
+              },
               "webhook_attempts": 1
             }
             """);
@@ -62,7 +70,28 @@ public class ResponseTests
         Assert.Equal(2, job.ClipFiles!.Count);
         Assert.Equal("videos/a_2.mp4", job.ClipFiles[1].S3Key);
         Assert.Equal(200L, job.ClipFiles[1].FileSize);
+        Assert.Equal("beginning_unavailable", job.ContentNotice!.Code);
+        Assert.Equal(33037.998, job.ContentNotice.EstimatedStartSeconds);
+        Assert.Equal(16519L, job.ContentNotice.FirstServedSegment);
+        Assert.Equal(9862.002, job.ContentNotice.DeliveredSeconds);
+        Assert.Equal(42900L, job.ContentNotice.SourceDurationSeconds);
         Assert.Equal(1, job.AdditionalProperties!["webhook_attempts"].GetInt32());
+    }
+
+    [Fact]
+    public async Task ReencodingNoticeIsReadOnEveryCreationResponse()
+    {
+        const string Body = """{"job_id":"j1","reencoding_notice":"Re-encoding requires a paid plan."}""";
+        using var h = Harness.Create();
+        h.Handler
+            .Respond(HttpStatusCode.Created, Body)
+            .Respond(HttpStatusCode.Created, Body)
+            .Respond(HttpStatusCode.Created, Body);
+
+        Assert.Equal("Re-encoding requires a paid plan.", (await h.Client.CreateJobAsync("https://youtu.be/x")).ReencodingNotice);
+        Assert.Equal("Re-encoding requires a paid plan.",
+            (await h.Client.CreateBulkJobsAsync(new CreateBulkJobsRequest(new[] { "https://youtu.be/x" }))).ReencodingNotice);
+        Assert.Equal("Re-encoding requires a paid plan.", (await h.Client.RetryJobAsync("j0")).ReencodingNotice);
     }
 
     [Fact]

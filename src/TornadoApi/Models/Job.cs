@@ -61,6 +61,12 @@ public sealed class Job
     /// <summary>Informational: a requested conversion was not applied and the file kept its source codecs.</summary>
     [JsonPropertyName("reencoding_notice")] public string? ReencodingNotice { get; init; }
 
+    /// <summary>
+    /// Set only on a <c>Completed</c> job whose file does not start at the beginning of the video, because the first
+    /// part of the live replay could not be retrieved.
+    /// </summary>
+    [JsonPropertyName("content_notice")] public ContentNotice? ContentNotice { get; init; }
+
     /// <summary>Title from the source platform.</summary>
     [JsonPropertyName("title")] public string? Title { get; init; }
 
@@ -241,6 +247,37 @@ public sealed class JobFailure
 
     /// <summary><c>live_upcoming</c> only: scheduled start, Unix seconds UTC.</summary>
     [JsonPropertyName("scheduled_start_unix")] public long? ScheduledStartUnix { get; init; }
+
+    /// <summary>Fields this SDK version does not model.</summary>
+    [JsonExtensionData] public Dictionary<string, JsonElement>? AdditionalProperties { get; set; }
+}
+
+/// <summary>What is missing from the file of a <c>Completed</c> job (<see cref="Job.ContentNotice"/>).</summary>
+public sealed class ContentNotice
+{
+    /// <summary><c>beginning_unavailable</c>: the file does not start at the beginning of the video.</summary>
+    [JsonPropertyName("code")] public string? Code { get; init; }
+
+    /// <summary>English sentence for humans. Read the other fields instead of parsing it.</summary>
+    [JsonPropertyName("message")] public string? Message { get; init; }
+
+    /// <summary>Estimated position in the video, in seconds, at which the file starts.</summary>
+    [JsonPropertyName("estimated_start_seconds")] public double? EstimatedStartSeconds { get; init; }
+
+    /// <summary>
+    /// Number of the first segment served by the source (0 is the beginning of the video). An estimate when
+    /// <see cref="DeliveredSeconds"/> is set.
+    /// </summary>
+    [JsonPropertyName("first_served_segment")] public long? FirstServedSegment { get; init; }
+
+    /// <summary>
+    /// Measured duration of the file, in seconds. Set only when the source is still processing a live replay and
+    /// serves just its end: the file is then much shorter than the video.
+    /// </summary>
+    [JsonPropertyName("delivered_seconds")] public double? DeliveredSeconds { get; init; }
+
+    /// <summary>Duration of the video announced by the source, in seconds. Set with <see cref="DeliveredSeconds"/> only.</summary>
+    [JsonPropertyName("source_duration_seconds")] public long? SourceDurationSeconds { get; init; }
 
     /// <summary>Fields this SDK version does not model.</summary>
     [JsonExtensionData] public Dictionary<string, JsonElement>? AdditionalProperties { get; set; }
