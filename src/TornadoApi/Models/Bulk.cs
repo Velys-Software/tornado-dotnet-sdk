@@ -117,6 +117,23 @@ public sealed class BulkJobsResponse
     /// <summary>IDs of the accepted jobs.</summary>
     [JsonPropertyName("job_ids")] public IReadOnlyList<string> JobIds { get; init; } = Array.Empty<string>();
 
+    /// <summary>
+    /// Positions in the submitted jobs (from 0) of the items that could not be queued; submit them
+    /// again. Empty when every item was accepted.
+    /// </summary>
+    [JsonPropertyName("rejected_jobs")]
+    public IReadOnlyList<int> RejectedJobs
+    {
+        // The generated deserializer sets an absent field to null, which would discard a property initializer.
+        get => _rejectedJobs ?? Array.Empty<int>();
+        init => _rejectedJobs = value;
+    }
+
+    private readonly IReadOnlyList<int>? _rejectedJobs;
+
+    /// <summary>Informational: a requested conversion will not be applied, because re-encoding requires a paid plan.</summary>
+    [JsonPropertyName("reencoding_notice")] public string? ReencodingNotice { get; init; }
+
     /// <summary>Fields this SDK version does not model.</summary>
     [JsonExtensionData] public Dictionary<string, JsonElement>? AdditionalProperties { get; set; }
 }

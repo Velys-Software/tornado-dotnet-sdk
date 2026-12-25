@@ -12,7 +12,7 @@ The package targets .NET 8, uses only the base class library (`HttpClient`, `Sys
 Install from source. Clone the repository next to your project, then reference the SDK project:
 
 ```bash
-git clone --branch v0.1.0 https://github.com/Velys-Software/tornado-dotnet-sdk.git
+git clone --branch v0.1.1 https://github.com/Velys-Software/tornado-dotnet-sdk.git
 dotnet add YourApp.csproj reference tornado-dotnet-sdk/src/TornadoApi/TornadoApi.csproj
 ```
 
@@ -21,7 +21,7 @@ To use a package instead of a project reference, build one into a local folder a
 ```bash
 dotnet pack tornado-dotnet-sdk/src/TornadoApi/TornadoApi.csproj -c Release -o ./local-packages
 dotnet nuget add source "$PWD/local-packages" --name tornado-local
-dotnet add YourApp.csproj package TornadoApi --version 0.1.0
+dotnet add YourApp.csproj package TornadoApi --version 0.1.1
 ```
 
 Registry package coming soon.
@@ -80,6 +80,10 @@ catch (TornadoWaitTimeoutException e)
 }
 ```
 
+`Timeout` also bounds the status requests and their retries: a request that fails or does not answer never extends the wait by more than half a second. When the last one failed, its error is in `InnerException`.
+
+A `Completed` job can deliver a file that does not start at the beginning of the video, when the first part of a live replay could not be retrieved. `job.ContentNotice` is then set, with `EstimatedStartSeconds`; it is `null` on every other job. The `job_completed` webhook has the same property.
+
 You can also skip polling and receive a notification: set `WebhookUrl` on the request (see [Webhooks](#webhooks)).
 
 ## Playlists, channels and Spotify shows
@@ -96,6 +100,19 @@ if (created.IsBatch)
 }
 ```
 
+The API answers `CreateJobAsync` only once every video is listed, which can take minutes for a large playlist, channel or show: more than the default `RequestTimeout` of 30 seconds. Use a client that allows more time:
+
+```csharp
+using var patient = new TornadoClient(new TornadoClientOptions
+{
+    ApiKey = apiKey,
+    RequestTimeout = TimeSpan.FromMinutes(2),
+});
+var channel = await patient.CreateJobAsync("https://www.youtube.com/@CHANNEL");
+```
+
+Beyond about 2 minutes, a gateway can answer 5xx while the batch is still being created. After a timeout, a connection error or a 5xx, do not send the request again at once, or you may pay for two batches: look for its jobs with `ListJobsAsync` first (newest first).
+
 For a Spotify show created with `Paused = true`, rename episodes with `RenameBatchJobsAsync`, then call `StartBatchAsync`.
 
 ## Several URLs at once
@@ -103,17 +120,23 @@ For a Spotify show created with `Paused = true`, rename episodes with `RenameBat
 `CreateBulkJobsAsync` sends up to 100 URLs that share the same options in one request (direct API keys only):
 
 ```csharp
-var bulk = await tornado.CreateBulkJobsAsync(new CreateBulkJobsRequest(new[]
+var items = new[]
 {
     new BulkJobItem("https://www.youtube.com/watch?v=video1") { Filename = "first" },
     new BulkJobItem("https://www.youtube.com/watch?v=video2"),
-})
-{
-    Folder = "my-downloads",
-    Format = "mp4",
-});
+};
+CreateBulkJobsRequest Request(IEnumerable<BulkJobItem> jobs) => new(jobs) { Folder = "my-downloads", Format = "mp4" };
 
-foreach (var id in bulk.JobIds)
+var bulk = await tornado.CreateBulkJobsAsync(Request(items));
+var jobIds = bulk.JobIds.ToList();
+if (bulk.RejectedJobs.Count > 0)
+{
+    // Positions in `items` that could not be queued: no job exists for them, so send them again.
+    var again = await tornado.CreateBulkJobsAsync(Request(bulk.RejectedJobs.Select(position => items[position])));
+    jobIds.AddRange(again.JobIds);   // again.RejectedJobs can still list some
+}
+
+foreach (var id in jobIds)
 {
     var job = await tornado.WaitForJobAsync(id);
 }
@@ -231,14 +254,42 @@ using var tornado = new TornadoClient(new TornadoClientOptions
 
 - 429 responses are retried with growing waits. `Retry-After` (header or `retry_after` field) is honoured as a minimum; when it exceeds `MaxRetryDelay`, the error is thrown at once with `RetryAfter` set.
 - 5xx responses, timeouts and connection errors are retried for reads and for calls that are safe to repeat.
-- Calls that create jobs (`CreateJobAsync`, `CreateBulkJobsAsync`, `RetryJobAsync`) are retried on 429 and on a 5xx that carries `Retry-After`, but not on other 5xx, timeouts or connection errors: the API documents that such a failure can follow a job that was already created. List your jobs before submitting again, or set `RetryJobCreationOnServerError = true` to retry anyway.
+- Calls that create jobs (`CreateJobAsync`, `CreateBulkJobsAsync`, `RetryJobAsync`) are retried on 429 and on a 503 that carries `Retry-After`, but not on other 5xx, timeouts or connection errors: the API documents that such a failure can follow a job that was already created. List your jobs before submitting again. `RetryJobCreationOnServerError = true` retries after all of these failures anyway, and each retry can then create and bill another job.
+- Once a 2xx status has arrived, a job creation is never sent again, whatever the options. If the rest of the answer is lost, the error says that the job was created: find its ID with `ListJobsAsync`.
+- When the answer to `CancelJobAsync` is lost and the API refuses the next attempt, the SDK reads the job, and the call succeeds if the job is `Cancelled`.
 
 To use `IHttpClientFactory` or your own handlers, pass an `HttpClient` to `new TornadoClient(options, httpClient)`. The SDK adds its headers to each request and never changes the client's default headers.
+
+If your handlers retry requests, exclude `POST` and `DELETE`. They send the request again below the SDK, which cannot prevent it: each repeated `POST` can create and bill another job, and a repeated `DELETE` can report a successful cancellation as a 400. With `AddStandardResilienceHandler` from `Microsoft.Extensions.Http.Resilience` (version 9.8 or later; older ones still repeat a `POST` after a network failure, so leave the handler out):
+
+```csharp
+using Microsoft.Extensions.Http.Resilience;
+
+services.AddHttpClient("tornado", http => http.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    })
+    .AddStandardResilienceHandler(options =>
+    {
+        options.Retry.DisableForUnsafeHttpMethods();   // the SDK already retries what is safe to repeat
+
+        // The defaults (10 seconds per attempt, 30 in total) would cut long calls before RequestTimeout.
+        options.AttemptTimeout.Timeout = TimeSpan.FromMinutes(10);
+        options.TotalRequestTimeout.Timeout = TimeSpan.FromMinutes(11);
+        options.CircuitBreaker.SamplingDuration = TimeSpan.FromMinutes(20);   // at least twice AttemptTimeout
+    });
+
+services.AddSingleton(provider => new TornadoClient(
+    new TornadoClientOptions { ApiKey = apiKey },
+    provider.GetRequiredService<IHttpClientFactory>().CreateClient("tornado")));
+```
 
 ## Security
 
 - The API key is sent only in the `x-api-key` header. It never appears in exception messages or in `ToString()`, and the SDK writes no logs.
-- The `HttpClient` created by the SDK does not follow redirects, so the key cannot be forwarded to another host.
+- The `HttpClient` created by the SDK does not follow redirects, so the key cannot be forwarded to another host. If you pass your own `HttpClient`, set `AllowAutoRedirect = false` on its handler: .NET sends `x-api-key` again to the target of a redirect.
 - Cookies sent for age-restricted videos (`CreateJobRequest.Cookies`) give access to a Google account: use a dedicated account.
 
 ## Content and rights

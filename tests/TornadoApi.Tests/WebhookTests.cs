@@ -99,6 +99,9 @@ public class WebhookTests
               "folder": "my-folder",
               "title": "My Video Title",
               "release_date": "2026-01-19T06:00:00Z",
+              "channel": "My Channel",
+              "reencoding_notice": "Re-encoding requires a paid plan.",
+              "content_notice": {"code":"beginning_unavailable","message":"m","estimated_start_seconds":1764.0,"first_served_segment":1764},
               "subtitle_key": "videos/my-video.en.vtt",
               "subtitle_url": null,
               "clip_files": [{"clip_start":"0","clip_end":"10","s3_key":"k","s3_url":"u","file_size":5}]
@@ -109,6 +112,11 @@ public class WebhookTests
         Assert.Equal("videos/my-video.mp4", evt.Key);
         Assert.Equal("my-folder", evt.Folder);
         Assert.Null(evt.SubtitleUrl);
+        Assert.Equal("My Channel", evt.Channel);
+        Assert.Equal("Re-encoding requires a paid plan.", evt.ReencodingNotice);
+        Assert.Equal(1764.0, evt.ContentNotice!.EstimatedStartSeconds);
+        Assert.Null(evt.ContentNotice.DeliveredSeconds);
+        Assert.Null(evt.AdditionalProperties);
         Assert.Equal(5L, evt.ClipFiles![0].FileSize);
     }
 
@@ -117,7 +125,7 @@ public class WebhookTests
     {
         var warning = TornadoWebhooks.ParseJobEvent(Encoding.UTF8.GetBytes("""
             {"type":"job_warning","job_id":"j1","status":"warning","url":"u","error":"private","failure_kind":"private",
-             "failure":{"kind":"private","message":"private","detected_by":"native"}}
+             "failure":{"kind":"private","message":"private","detected_by":"worker"}}
             """));
         var failedWithoutVerdict = TornadoWebhooks.ParseJobEvent(
             """{"type":"job_failed","job_id":"j2","status":"failed","url":"u","error":"Video unavailable","failure_kind":null,"failure":null}""");
@@ -129,7 +137,7 @@ public class WebhookTests
             """{"type":"progress","job_id":"j4","url":"u","stage":"download_complete","progress_percent":33}""");
 
         Assert.Equal("private", warning.FailureKind);
-        Assert.Equal("native", warning.Failure!.DetectedBy);
+        Assert.Equal("worker", warning.Failure!.DetectedBy);
         Assert.Null(failedWithoutVerdict.FailureKind);
         Assert.Null(failedWithoutVerdict.Failure);
         Assert.Equal(JobWebhookEventTypes.JobSkipped, skipped.Type);

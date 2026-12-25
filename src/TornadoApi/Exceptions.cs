@@ -168,6 +168,7 @@ public class TornadoConnectionException : TornadoException
 /// <summary>
 /// <see cref="TornadoClient.WaitForJobAsync"/> or <see cref="TornadoClient.WaitForBatchAsync"/> reached its
 /// timeout before a final status. The job or batch keeps running on the server.
+/// <see cref="Exception.InnerException"/> holds the error of the last status request when that request failed.
 /// </summary>
 public class TornadoWaitTimeoutException : TornadoException
 {
@@ -176,7 +177,20 @@ public class TornadoWaitTimeoutException : TornadoException
     /// <param name="resourceId">The job or batch ID.</param>
     /// <param name="lastStatus">The last status read.</param>
     /// <param name="elapsed">Time spent waiting.</param>
-    public TornadoWaitTimeoutException(string message, string resourceId, string? lastStatus, TimeSpan elapsed) : base(message)
+    public TornadoWaitTimeoutException(string message, string resourceId, string? lastStatus, TimeSpan elapsed)
+        : this(message, resourceId, lastStatus, elapsed, innerException: null)
+    {
+    }
+
+    /// <summary>Creates the exception with the failure of the last status request.</summary>
+    /// <param name="message">Exception message.</param>
+    /// <param name="resourceId">The job or batch ID.</param>
+    /// <param name="lastStatus">The last status read.</param>
+    /// <param name="elapsed">Time spent waiting.</param>
+    /// <param name="innerException">The error of the last status request, if it failed.</param>
+    public TornadoWaitTimeoutException(
+        string message, string resourceId, string? lastStatus, TimeSpan elapsed, Exception? innerException)
+        : base(message, innerException)
     {
         ResourceId = resourceId;
         LastStatus = lastStatus;
@@ -186,7 +200,10 @@ public class TornadoWaitTimeoutException : TornadoException
     /// <summary>The job or batch ID that was polled.</summary>
     public string ResourceId { get; }
 
-    /// <summary>The last status returned by the API, as sent (for example <c>Processing</c>).</summary>
+    /// <summary>
+    /// The last status returned by the API, as sent (for example <c>Processing</c>), or <see langword="null"/> when no
+    /// status request succeeded.
+    /// </summary>
     public string? LastStatus { get; }
 
     /// <summary>Time spent waiting.</summary>
