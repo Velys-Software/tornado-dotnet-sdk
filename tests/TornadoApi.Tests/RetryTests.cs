@@ -282,4 +282,24 @@ public class RetryTests
 
         Assert.Single(h.Handler.Requests);
     }
+
+    [Theory]
+    [InlineData(500)]
+    [InlineData(502)]
+    [InlineData(504)]
+    [InlineData(520)]
+    [InlineData(524)]
+    public async Task JobCreationIsNotRetriedWhenAGatewayAsksForARetry(int status)
+    {
+        // Such an error can follow a job that was created: its Retry-After does not make a second POST safe.
+        using var h = Harness.Create();
+        h.Handler
+            .Respond((HttpStatusCode)status, """{"title":"Bad gateway","retryable":true,"retry_after":60}""",
+                r => r.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(60)))
+            .Respond(HttpStatusCode.Created, JobCreated);
+
+        await Assert.ThrowsAsync<TornadoServerException>(() => h.Client.CreateJobAsync("https://youtu.be/x"));
+
+        Assert.Single(h.Handler.Requests);
+    }
 }

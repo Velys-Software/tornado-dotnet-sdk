@@ -60,8 +60,8 @@ public sealed class TornadoClientOptions
 
     /// <summary>
     /// Calls that create jobs (<c>POST /jobs</c>, <c>POST /jobs/bulk</c>, <c>POST /jobs/{id}/retry</c>)
-    /// are always retried on 429. On a 5xx without <c>Retry-After</c>, on a timeout or on a connection
-    /// error they are retried only when this is <see langword="true"/>, because the API documents that
+    /// are always retried on 429 and on a 503 with <c>Retry-After</c>. On any other 5xx, on a timeout or on a
+    /// connection error they are retried only when this is <see langword="true"/>, because the API documents that
     /// such a failure can follow a job that was already created. Defaults to <see langword="false"/>.
     /// </summary>
     public bool RetryJobCreationOnServerError { get; set; }

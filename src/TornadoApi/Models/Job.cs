@@ -230,7 +230,7 @@ public sealed class JobFailure
     /// <summary>Same text as <see cref="Job.Error"/>.</summary>
     [JsonPropertyName("message")] public string? Message { get; init; }
 
-    /// <summary>Where the cause was established: <c>precheck</c>, <c>native</c>, <c>destination</c> or <c>worker</c>.</summary>
+    /// <summary>Where the cause was established, for example <c>precheck</c>, <c>destination</c> or <c>worker</c>.</summary>
     [JsonPropertyName("detected_by")] public string? DetectedBy { get; init; }
 
     /// <summary><c>geo_blocked</c> only: ISO country codes where the video is available.</summary>

@@ -210,7 +210,7 @@ public class RequestTests
         var r = h.Handler.Requests;
         Assert.Equal((HttpMethod.Delete, "/jobs/j1"), (r[0].Method, r[0].Uri.AbsolutePath));
         Assert.Equal((HttpMethod.Post, "/jobs/j1/retry"), (r[1].Method, r[1].Uri.AbsolutePath));
-        Assert.Null(r[1].Body);
+        Assert.Equal("", r[1].Body);
         Assert.Equal((HttpMethod.Delete, "/jobs/j1/file"), (r[2].Method, r[2].Uri.AbsolutePath));
         Assert.Null(r[2].Body);
         Assert.Equal((HttpMethod.Patch, "/batch/b1/jobs"), (r[3].Method, r[3].Uri.AbsolutePath));
@@ -346,6 +346,18 @@ public class RequestTests
         await Assert.ThrowsAsync<ArgumentNullException>(() => h.Client.CreateJobAsync((CreateJobRequest)null!));
         await Assert.ThrowsAsync<ArgumentException>(() => h.Client.CreateJobAsync(""));
         await Assert.ThrowsAsync<ArgumentException>(() => h.Client.GetMetadataAsync(""));
+        Assert.Empty(h.Handler.Requests);
+    }
+
+    [Theory]
+    [InlineData(".")]
+    [InlineData("..")]
+    public async Task DotSegmentsAreRefusedAsIdentifiers(string id)
+    {
+        using var h = Harness.Create();
+        await Assert.ThrowsAsync<ArgumentException>(() => h.Client.GetJobAsync(id));
+        await Assert.ThrowsAsync<ArgumentException>(() => h.Client.DeleteJobFileAsync(id));
+        await Assert.ThrowsAsync<ArgumentException>(() => h.Client.StartBatchAsync(id));
         Assert.Empty(h.Handler.Requests);
     }
 }

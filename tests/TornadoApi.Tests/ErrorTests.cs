@@ -179,4 +179,36 @@ public class ErrorTests
 
         await Assert.ThrowsAsync<ObjectDisposedException>(() => h.Client.GetUsageAsync());
     }
+
+    [Fact]
+    public async Task TimeoutOfAnInjectedHttpClientIsNotReportedAsRequestTimeout()
+    {
+        using var http = new HttpClient(new StubHandler().Respond(async (_, ct) =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }))
+        { Timeout = TimeSpan.FromMilliseconds(50) };
+        using var client = new TornadoClient(
+            new TornadoClientOptions { ApiKey = Harness.ApiKey, MaxRetries = 0, RequestTimeout = TimeSpan.FromMinutes(5) }, http);
+
+        var error = await Assert.ThrowsAsync<TornadoRequestTimeoutException>(() => client.GetUsageAsync());
+
+        Assert.DoesNotContain("00:05:00", error.Message);
+        Assert.Contains("GET /usage", error.Message);
+    }
+
+    [Theory]
+    [InlineData("utf8")]
+    [InlineData("unknown-charset")]
+    public async Task AnUnknownCharsetDoesNotHideTheError(string charset)
+    {
+        using var h = Harness.Create(o => o.MaxRetries = 0);
+        h.Handler.Respond(HttpStatusCode.BadGateway, """{"error":"Bad gateway"}""",
+            r => r.Content.Headers.ContentType!.CharSet = charset);
+
+        var error = await Assert.ThrowsAsync<TornadoServerException>(() => h.Client.GetUsageAsync());
+
+        Assert.Equal("Bad gateway", error.ErrorCode);
+    }
 }

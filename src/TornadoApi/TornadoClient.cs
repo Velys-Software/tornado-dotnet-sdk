@@ -66,6 +66,11 @@ public sealed class TornadoClient : IDisposable
     /// <c>IHttpClientFactory</c>). The client does not dispose an <see cref="HttpClient"/> it did not create and
     /// does not change its default headers.
     /// </summary>
+    /// <remarks>
+    /// Turn off <c>AllowAutoRedirect</c> on its handler: .NET sends the API key header again to the target of a
+    /// redirect, even on another host. Its <see cref="HttpClient.Timeout"/> (100 seconds by default) still applies
+    /// to each attempt when it is shorter than <see cref="TornadoClientOptions.RequestTimeout"/>.
+    /// </remarks>
     /// <param name="options">Settings; <see cref="TornadoClientOptions.ApiKey"/> is required.</param>
     /// <param name="httpClient">The HTTP client to use, or <see langword="null"/> to create one.</param>
     public TornadoClient(TornadoClientOptions options, HttpClient? httpClient)
@@ -152,11 +157,14 @@ public sealed class TornadoClient : IDisposable
     /// <param name="jobId">The job UUID.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <exception cref="TornadoNotFoundException">The job does not exist for this key.</exception>
-    public Task<Job> GetJobAsync(string jobId, CancellationToken cancellationToken = default)
+    public Task<Job> GetJobAsync(string jobId, CancellationToken cancellationToken = default) =>
+        ReadJobAsync(jobId, retryBefore: null, cancellationToken);
+
+    private Task<Job> ReadJobAsync(string jobId, Deadline? retryBefore, CancellationToken cancellationToken)
     {
         var path = "jobs/" + EscapeId(jobId, nameof(jobId));
         return SendAsync(HttpMethod.Get, path, query: null, body: null,
-            RetryClass.Safe, TornadoJsonContext.Default.Job, cancellationToken);
+            RetryClass.Safe, TornadoJsonContext.Default.Job, cancellationToken, retryBefore);
     }
 
     /// <summary>Lists jobs, newest first (<c>GET /jobs</c>).</summary>
@@ -247,7 +255,7 @@ public sealed class TornadoClient : IDisposable
         var start = _time.GetTimestamp();
         while (true)
         {
-            var job = await GetJobAsync(jobId, cancellationToken).ConfigureAwait(false);
+            var job = await ReadJobAsync(jobId, new Deadline(start, timeout), cancellationToken).ConfigureAwait(false);
             if (job.IsTerminal)
             {
                 return job;
@@ -278,11 +286,14 @@ public sealed class TornadoClient : IDisposable
     /// <summary>Reads the progress of a playlist, channel or Spotify show batch (<c>GET /batch/{id}</c>).</summary>
     /// <param name="batchId">The batch UUID returned by <see cref="CreateJobAsync(CreateJobRequest, CancellationToken)"/>.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
-    public Task<Batch> GetBatchAsync(string batchId, CancellationToken cancellationToken = default)
+    public Task<Batch> GetBatchAsync(string batchId, CancellationToken cancellationToken = default) =>
+        ReadBatchAsync(batchId, retryBefore: null, cancellationToken);
+
+    private Task<Batch> ReadBatchAsync(string batchId, Deadline? retryBefore, CancellationToken cancellationToken)
     {
         var path = "batch/" + EscapeId(batchId, nameof(batchId));
         return SendAsync(HttpMethod.Get, path, query: null, body: null,
-            RetryClass.Safe, TornadoJsonContext.Default.Batch, cancellationToken);
+            RetryClass.Safe, TornadoJsonContext.Default.Batch, cancellationToken, retryBefore);
     }
 
     /// <summary>
@@ -331,7 +342,7 @@ public sealed class TornadoClient : IDisposable
         var start = _time.GetTimestamp();
         while (true)
         {
-            var batch = await GetBatchAsync(batchId, cancellationToken).ConfigureAwait(false);
+            var batch = await ReadBatchAsync(batchId, new Deadline(start, timeout), cancellationToken).ConfigureAwait(false);
             if (batch.IsFinished)
             {
                 return batch;
@@ -405,9 +416,12 @@ public sealed class TornadoClient : IDisposable
         /// <summary>No side effect, or repeating it is harmless: retried on 429, 5xx, timeout and connection error.</summary>
         Safe,
 
-        /// <summary>Creates jobs: retried on 429, on 5xx only with Retry-After, unless the option allows more.</summary>
+        /// <summary>Creates jobs: retried on 429, on 503 only with Retry-After, unless the option allows more.</summary>
         CreatesJobs,
     }
+
+    /// <summary>End of a wait: no retry starts after it.</summary>
+    private readonly record struct Deadline(long Start, TimeSpan Timeout);
 
     private async Task<T> SendAsync<T>(
         HttpMethod method,
@@ -416,7 +430,8 @@ public sealed class TornadoClient : IDisposable
         byte[]? body,
         RetryClass retryClass,
         JsonTypeInfo<T> responseType,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Deadline? retryBefore = null)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         var uri = new Uri(_baseAddress, query is null ? path : path + "?" + query);
@@ -439,10 +454,16 @@ public sealed class TornadoClient : IDisposable
                 try
                 {
                     using var request = CreateRequest(method, uri, body);
+                    if (body is null && retryClass == RetryClass.CreatesJobs)
+                    {
+                        // Without a content, SocketsHttpHandler itself sends the POST again when the connection closes early.
+                        request.Content = new ByteArrayContent(Array.Empty<byte>());
+                    }
+
                     using var response = await _http
                         .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, attemptCts.Token)
                         .ConfigureAwait(false);
-                    var text = await response.Content.ReadAsStringAsync(attemptCts.Token).ConfigureAwait(false);
+                    var text = await ReadTextAsync(response.Content, attemptCts.Token).ConfigureAwait(false);
 
                     if (response.IsSuccessStatusCode)
                     {
@@ -452,13 +473,17 @@ public sealed class TornadoClient : IDisposable
                     var apiError = ErrorFactory.Create(response, text, _apiKey, _time.UtcNow, method.Method, path);
                     failure = apiError;
                     retryAfter = apiError.RetryAfter;
+                    // The API refuses with 503 and Retry-After before creating anything. The gateway in front of it also
+                    // sends Retry-After on 500, 502, 504 and 52x, which can follow a created job.
                     retryable = apiError.StatusCode == 429
-                        || (apiError.StatusCode >= 500 && (mayRepeatSideEffects || retryAfter is not null));
+                        || (apiError.StatusCode >= 500 && mayRepeatSideEffects)
+                        || (apiError.StatusCode == 503 && retryAfter is not null);
                 }
                 catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
                 {
+                    var limit = attemptCts.IsCancellationRequested ? _requestTimeout.ToString() : "the timeout of the HttpClient";
                     failure = new TornadoRequestTimeoutException(
-                        $"Tornado API did not answer {method.Method} /{path} within {_requestTimeout}.", ex);
+                        $"Tornado API did not answer {method.Method} /{path} within {limit}.", ex);
                     retryable = mayRepeatSideEffects;
                 }
                 catch (HttpRequestException ex)
@@ -475,12 +500,26 @@ public sealed class TornadoClient : IDisposable
             }
 
             var delay = ComputeRetryDelay(attempt, retryAfter);
-            if (delay is null)
+            if (delay is null || (retryBefore is { } end && end.Timeout != Timeout.InfiniteTimeSpan
+                && _time.GetElapsedTime(end.Start) + delay.Value > end.Timeout))
             {
                 throw failure;
             }
 
             await _time.Delay(delay.Value, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<string> ReadTextAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex) when (ex.InnerException is ArgumentException)
+        {
+            // Charset unknown to .NET (for example "utf8"): the body is already buffered, and JSON is UTF-8.
+            return Encoding.UTF8.GetString(await content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false));
         }
     }
 
@@ -589,6 +628,12 @@ public sealed class TornadoClient : IDisposable
     private static string EscapeId(string id, string parameterName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id, parameterName);
+        if (id is "." or "..")
+        {
+            // Escaping does not protect these: Uri would resolve them to another route.
+            throw new ArgumentException("The identifier is not valid.", parameterName);
+        }
+
         return Uri.EscapeDataString(id);
     }
 

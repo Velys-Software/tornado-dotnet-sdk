@@ -231,14 +231,14 @@ using var tornado = new TornadoClient(new TornadoClientOptions
 
 - 429 responses are retried with growing waits. `Retry-After` (header or `retry_after` field) is honoured as a minimum; when it exceeds `MaxRetryDelay`, the error is thrown at once with `RetryAfter` set.
 - 5xx responses, timeouts and connection errors are retried for reads and for calls that are safe to repeat.
-- Calls that create jobs (`CreateJobAsync`, `CreateBulkJobsAsync`, `RetryJobAsync`) are retried on 429 and on a 5xx that carries `Retry-After`, but not on other 5xx, timeouts or connection errors: the API documents that such a failure can follow a job that was already created. List your jobs before submitting again, or set `RetryJobCreationOnServerError = true` to retry anyway.
+- Calls that create jobs (`CreateJobAsync`, `CreateBulkJobsAsync`, `RetryJobAsync`) are retried on 429 and on a 503 that carries `Retry-After`, but not on other 5xx, timeouts or connection errors: the API documents that such a failure can follow a job that was already created. List your jobs before submitting again, or set `RetryJobCreationOnServerError = true` to retry anyway.
 
 To use `IHttpClientFactory` or your own handlers, pass an `HttpClient` to `new TornadoClient(options, httpClient)`. The SDK adds its headers to each request and never changes the client's default headers.
 
 ## Security
 
 - The API key is sent only in the `x-api-key` header. It never appears in exception messages or in `ToString()`, and the SDK writes no logs.
-- The `HttpClient` created by the SDK does not follow redirects, so the key cannot be forwarded to another host.
+- The `HttpClient` created by the SDK does not follow redirects, so the key cannot be forwarded to another host. If you pass your own `HttpClient`, set `AllowAutoRedirect = false` on its handler: .NET sends `x-api-key` again to the target of a redirect.
 - Cookies sent for age-restricted videos (`CreateJobRequest.Cookies`) give access to a Google account: use a dedicated account.
 
 ## Content and rights

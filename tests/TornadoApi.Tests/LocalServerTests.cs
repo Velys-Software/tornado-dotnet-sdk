@@ -107,4 +107,52 @@ public sealed class LocalServerTests : IDisposable
 
         Assert.Equal(302, error.StatusCode);
     }
+
+    [Theory]
+    [InlineData("create")]
+    [InlineData("retry")]
+    public async Task ConnectionClosedWithoutAnAnswerDoesNotSendJobCreationTwice(string call)
+    {
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var requests = 0;
+        var server = Task.Run(async () =>
+        {
+            while (true)
+            {
+                using var connection = await listener.AcceptTcpClientAsync();
+                var stream = connection.GetStream();
+                var buffer = new byte[4096];
+                var text = "";
+                while (!text.Contains("\r\n\r\n") || (call == "create" && !text.EndsWith('}')))
+                {
+                    var read = await stream.ReadAsync(buffer);
+                    if (read == 0)
+                    {
+                        break;
+                    }
+
+                    text += Encoding.ASCII.GetString(buffer, 0, read);
+                }
+
+                Interlocked.Increment(ref requests);
+            }
+        });
+        using var client = NewClient(o => o.BaseAddress = new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/"));
+
+        await Assert.ThrowsAsync<TornadoConnectionException>(async () =>
+        {
+            if (call == "create")
+            {
+                await client.CreateJobAsync("https://youtu.be/x");
+            }
+            else
+            {
+                await client.RetryJobAsync("j1");
+            }
+        });
+        listener.Stop();
+
+        Assert.Equal(1, Volatile.Read(ref requests));
+    }
 }

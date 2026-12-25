@@ -118,4 +118,21 @@ public class WaitTests
         Assert.Equal(1, batch.SkippedEpisodes);
         Assert.Equal(new[] { TimeSpan.FromSeconds(10) }, h.Time.Delays);
     }
+
+    [Fact]
+    public async Task RetriesOfAStatusRequestDoNotOutlastTheWaitTimeout()
+    {
+        using var h = Harness.Create();
+        h.Handler.Respond(HttpStatusCode.OK, JobJson("Processing", "Downloading"));
+        for (var i = 0; i < 4; i++)
+        {
+            h.Handler.Respond(HttpStatusCode.ServiceUnavailable, """{"error":"Service is draining","retry_after":30}""");
+        }
+
+        await Assert.ThrowsAsync<TornadoServerException>(() => h.Client.WaitForJobAsync("j1",
+            new WaitOptions { PollInterval = TimeSpan.FromSeconds(5), Timeout = TimeSpan.FromSeconds(40) }));
+
+        Assert.True(h.Time.GetElapsedTime(0) <= TimeSpan.FromSeconds(40), $"waited {h.Time.GetElapsedTime(0)}");
+        Assert.Equal(3, h.Handler.Requests.Count);
+    }
 }
