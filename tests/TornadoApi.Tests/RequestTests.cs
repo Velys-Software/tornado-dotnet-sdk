@@ -246,6 +246,19 @@ public class RequestTests
     }
 
     [Fact]
+    public async Task BulkReportsRejectedItems()
+    {
+        using var h = Harness.Create();
+        h.Handler.Respond(HttpStatusCode.Created,
+            """{"batch_id":"b1","total_jobs":1,"job_ids":["j1"],"rejected_jobs":[1]}""");
+        h.Handler.Respond(HttpStatusCode.Created, """{"batch_id":"b2","total_jobs":1,"job_ids":["j2"]}""");
+        var request = new CreateBulkJobsRequest(new[] { new BulkJobItem("https://youtu.be/a"), new BulkJobItem("https://youtu.be/b") });
+
+        Assert.Equal(new[] { 1 }, (await h.Client.CreateBulkJobsAsync(request)).RejectedJobs);
+        Assert.Empty((await h.Client.CreateBulkJobsAsync(request)).RejectedJobs);
+    }
+
+    [Fact]
     public async Task BulkSendsJobsAndSharedOptions()
     {
         using var h = Harness.Create();

@@ -136,7 +136,7 @@ public sealed class Job
     /// <summary>Audio codec of the source stream (for example <c>mp4a</c>).</summary>
     [JsonPropertyName("native_audio_codec")] public string? NativeAudioCodec { get; init; }
 
-    /// <summary>Download strategy used: <c>native</c>, <c>ytdlp</c> or <c>cascade</c>.</summary>
+    /// <summary>Download path that delivered the file: <c>primary</c>, <c>primary_alt</c>, <c>fallback_1</c>, <c>fallback_2</c>, <c>fallback_3</c> or <c>other</c>.</summary>
     [JsonPropertyName("download_strategy")] public string? DownloadStrategy { get; init; }
 
     /// <summary>Download attempts across all strategies.</summary>

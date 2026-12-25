@@ -117,6 +117,17 @@ public sealed class BulkJobsResponse
     /// <summary>IDs of the accepted jobs.</summary>
     [JsonPropertyName("job_ids")] public IReadOnlyList<string> JobIds { get; init; } = Array.Empty<string>();
 
+    /// <summary>
+    /// Positions in the submitted jobs (from 0) of the items that could not be queued; submit them
+    /// again. Empty when every item was accepted. Also readable in <see cref="AdditionalProperties"/>.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<int> RejectedJobs =>
+        AdditionalProperties is not null && AdditionalProperties.TryGetValue("rejected_jobs", out var positions)
+            && positions.ValueKind == JsonValueKind.Array
+            ? positions.EnumerateArray().Select(position => position.GetInt32()).ToArray()
+            : Array.Empty<int>();
+
     /// <summary>Fields this SDK version does not model.</summary>
     [JsonExtensionData] public Dictionary<string, JsonElement>? AdditionalProperties { get; set; }
 }
