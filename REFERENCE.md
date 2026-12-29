@@ -1,6 +1,6 @@
 # Tornado .NET SDK reference
 
-Describes version 0.1.0 of the SDK.
+Describes version 0.1.1 of the SDK.
 
 This page lists the main types and methods of the SDK. For a guided introduction, read the [README](README.md). For the meaning of every API field, read the [API documentation](https://docs.tornadoapi.io).
 
@@ -23,11 +23,14 @@ This page lists the main types and methods of the SDK. For a guided introduction
 ## Installation
 
 ```bash
-git clone --branch v0.1.0 https://github.com/Velys-Software/tornado-dotnet-sdk.git
-dotnet add YourApp.csproj reference tornado-dotnet-sdk/src/TornadoApi/TornadoApi.csproj
+# Run these from the folder that contains your project folder
+git clone --branch v0.1.1 https://github.com/Velys-Software/tornado-dotnet-sdk.git
+dotnet add YourApp/YourApp.csproj reference tornado-dotnet-sdk/src/TornadoApi/TornadoApi.csproj
 ```
 
-- Namespace `TornadoApi`, version 0.1.0, target `net8.0`.
+Keep the clone outside the folder of `YourApp.csproj`: .NET compiles every `.cs` file under that folder.
+
+- Namespace `TornadoApi`, version 0.1.1, target `net8.0`.
 - No package dependency. The [README](README.md#installation) explains how to build a local package instead.
 
 ## Client and options
@@ -54,7 +57,7 @@ using var custom = new TornadoClient(new TornadoClientOptions
 | `MaxRetryDelay` | 60 seconds | Longest wait |
 | `RetryJobCreationOnServerError` | `false` | Also retry creation calls after an ambiguous failure |
 
-The options are copied when the client is created. A second constructor argument accepts your own `HttpClient`; configure it not to follow redirects. Its own `Timeout` (100 seconds by default in .NET) also applies. The client is disposable. `ToString()` never shows the key. The SDK reads no environment variable by itself.
+The options are copied when the client is created. A second constructor argument accepts your own `HttpClient`; set `AllowAutoRedirect = false` on its handler, because .NET sends the API key again to the target of a redirect. Its own `Timeout` (100 seconds by default in .NET) also applies. The client is disposable. `ToString()` never shows the key. The SDK reads no environment variable by itself.
 
 ## Methods
 
@@ -79,7 +82,7 @@ Every method takes an optional `CancellationToken` last and returns a `Task`.
 | `GetSpotifyShowHasVideoAsync(string showId)` | `GET /spotify/show/{id}/hasVideo` | `SpotifyShowVideoInfo` |
 | `GetUsageAsync()` | `GET /usage` | `Usage` |
 
-`ListJobsOptions` has `Limit`, `Offset` and `Status`. `CreateJobResponse.IsBatch` tells whether the URL created a batch, and `JobIds` lists every job in both cases. Most response classes keep unknown fields in `AdditionalProperties`; `JobList` and `ClipFile` do not.
+`ListJobsOptions` has `Limit`, `Offset` and `Status`. `CreateJobResponse.IsBatch` tells whether the URL created a batch, and `JobIds` lists every job in both cases. Most response classes keep unknown fields in `AdditionalProperties`; `JobList`, `BatchEpisode` and `ClipFile` do not.
 
 The SDK does not manage account settings (saved destinations, notifications); use the dashboard.
 
@@ -138,6 +141,8 @@ The main properties of `Job` are:
 | `SubtitleUrl` | Delivery URL of the subtitles |
 | `ThumbnailUrl` | Delivery URL of the thumbnail |
 | `ClipFiles` | One entry per clip, in request order |
+| `ContentNotice` | Set on a full-video job whose file starts later than the video, because the first part of a live replay could not be retrieved |
+| `ReencodingNotice` | Set when the file was delivered without the conversion asked for |
 | `FileSize` | Size of the delivered file, in bytes |
 | `Error` | Human-readable reason; the text can change |
 | `ErrorType` | `error` or `warning` |
@@ -173,13 +178,13 @@ The main properties of `Job` are:
 | `PollInterval` | 3 seconds | 10 seconds |
 | `Timeout` | 1 hour | 6 hours |
 
-Use `Timeout.InfiniteTimeSpan` to wait without a limit. When the time is over, `TornadoWaitTimeoutException` is thrown, with `ResourceId`, `LastStatus` and `Elapsed`. It does not hold the last object: read it again if you need it.
+Use `Timeout.InfiniteTimeSpan` to wait without a limit. When the time is over, `TornadoWaitTimeoutException` is thrown, with `ResourceId`, `LastStatus` and `Elapsed`. It does not hold the last object: read it again if you need it. `LastStatus` is `null` if no read succeeded. The limit also cuts a read in progress and its retries, within half a second; `InnerException` is then the error of that read.
 
 ## Bulk requests and batches
 
 A bulk request and a batch are different things:
 
-- A **bulk request** submits 1 to 100 URLs that share the same options. Its `batch_id` groups the jobs, but it cannot be read with `GET /batch/{id}`: follow each returned job ID. The API can accept only part of the list: compare the returned total with the number of URLs you sent. `rejected_jobs` in the response then gives the refused positions, from 0. Read it in `AdditionalProperties`.
+- A **bulk request** submits 1 to 100 URLs that share the same options. Its `batch_id` groups the jobs, but it cannot be read with `GET /batch/{id}`: follow each returned job ID. The API can accept only part of the list: compare the returned total with the number of URLs you sent. `RejectedJobs` then gives the positions, from 0, of the items to submit again. It is empty when every item was accepted.
 - A **batch** is created by the API when the URL of a job is a playlist, a channel or a Spotify show. It has its own status and counters. A video link that also names a playlist (`watch?v=…&list=PL…`) counts as a playlist: every video is downloaded, and each one is billed.
 
 | Batch status | Meaning |
@@ -206,7 +211,7 @@ A bulk request and a batch are different things:
 | `TornadoRateLimitException` | 429 |
 | `TornadoServerException` | 5xx |
 | `TornadoRequestTimeoutException` | An attempt timed out |
-| `TornadoConnectionException` | No HTTP response |
+| `TornadoConnectionException` | No complete HTTP response |
 | `TornadoWaitTimeoutException` | A wait reached its limit |
 
 `TornadoApiException` has `StatusCode`, `ErrorCode`, `ErrorMessage`, `ResponseBody` (up to 4096 characters), `Details` and `RetryAfter`. Cancelling the token raises the standard `OperationCanceledException`.
@@ -218,18 +223,25 @@ Branch on the status and on the failure kind, not on the text of the error.
 | Situation | Reads and repeatable calls | `CreateJobAsync`, `CreateBulkJobsAsync`, `RetryJobAsync` |
 |---|---|---|
 | 429 | retried | retried |
-| 5xx | retried | retried only when the API sends `Retry-After`, or when the option is on |
+| 503 with `Retry-After` | retried | retried |
+| Other 5xx | retried | not retried, unless the option is on |
 | Network error or timeout | retried | not retried, unless the option is on |
 
 The option is `RetryJobCreationOnServerError`. Turning it on can create a job twice.
 
-This table describes the retries made by the SDK. When a connection drops, .NET can also send a request without a body again by itself, in addition to `MaxRetries`. In version 0.1.0 this includes `RetryJobAsync`: one call can reach the API several times and create several billed jobs. After a network error on `RetryJobAsync`, look at `ListJobsAsync`.
+This table describes the retries made by the SDK. If the handlers of your own `HttpClient` also retry, exclude `POST` and `DELETE`: they send the request again below the SDK, which cannot prevent it, and each repeated `POST` **can create and bill another job**. The [README](README.md) shows a safe setup.
+
+Once a success status has arrived for a creation, nothing is sent again, even with the option on and even if the rest of the answer is cut. The error says that the job was created: find its ID with `ListJobsAsync`.
+
+When the answer to `CancelJobAsync` or `DeleteJobFileAsync` is lost, the next attempt can get a 400 because the first one worked. `CancelJobAsync` then reads the job once and succeeds if it is `Cancelled`. `DeleteJobFileAsync` throws the first failure, not the misleading 400.
 
 The wait doubles at each attempt, with up to 20% of random jitter. `Retry-After` is a minimum. When it is longer than `MaxRetryDelay`, the exception is thrown at once.
 
 The internal HTTP client does not follow redirects.
 
-**Before you submit again after an error:** an error without a response does not prove that nothing was created. The API can keep creating jobs, for example for a long channel, after the client gave up. Look at `ListJobsAsync` first, because a second submission is downloaded and billed too.
+**Before you submit again after an error:** an error without a response does not prove that nothing was created. The API can keep creating jobs, for example for a long channel, after the client gave up. Look at `ListJobsAsync` first, because a second submission is downloaded and billed too. The jobs of a batch carry its batch ID.
+
+**Large playlists, channels and shows** can take minutes to list, and the API answers only once the list is complete. Use a client created with `RequestTimeout = TimeSpan.FromMinutes(2)` for that call. Beyond about 2 minutes, a gateway can answer 5xx while the batch is still being created.
 
 The end of a wait does not stop the job: it continues on the server. [Cancelling a job](https://docs.tornadoapi.io/api-reference/jobs/cancel) while it downloads is billed for the data already downloaded.
 
@@ -290,19 +302,14 @@ if (!created.IsBatch)
 Submit several URLs:
 
 ```csharp
-var bulk = await tornado.CreateBulkJobsAsync(new CreateBulkJobsRequest(new[]
+var items = new[]
 {
     new BulkJobItem("https://www.youtube.com/watch?v=VIDEO_ID"),
     new BulkJobItem("https://www.youtube.com/watch?v=VIDEO_ID_2") { Filename = "second" },
-})
-{
-    Folder = "my-folder",
-});
+};
+var bulk = await tornado.CreateBulkJobsAsync(new CreateBulkJobsRequest(items) { Folder = "my-folder" });
 Console.WriteLine(string.Join(", ", bulk.JobIds));
-if (bulk.TotalJobs < 2)
-{
-    Console.Error.WriteLine("Some URLs were refused");
-}
+var again = bulk.RejectedJobs.Select(position => items[position]).ToList(); // submit these again
 ```
 
 Verify an organization webhook (endpoint in shared key mode):
@@ -329,10 +336,11 @@ static int Handle(string? receivedKey, string rawBody)
 ## Development and tests
 
 ```bash
+dotnet format TornadoApi.sln --verify-no-changes
 dotnet test
 ```
 
-The solution is `TornadoApi.sln`; tests use xUnit, simulated responses and a local server. They never call the real API.
+The solution is `TornadoApi.sln`; tests use xUnit, simulated responses and a local server. They never call the real API. `DocumentationTests.cs` compares the types with the fields of the API documentation. GitHub Actions runs these checks with the .NET 8 and .NET 11 SDKs.
 
 | Path under `src/TornadoApi/` | Content |
 |---|---|
@@ -345,4 +353,4 @@ The solution is `TornadoApi.sln`; tests use xUnit, simulated responses and a loc
 
 ## Publishing
 
-The current distribution is the Git tag `v0.1.0`; the README announces a registry package for later. Change the version in `src/TornadoApi/TornadoApi.csproj` and the constant `TornadoClient.SdkVersion`, run the tests, then create the tag. `dotnet pack` builds the package `TornadoApi`. The repository contains no release automation.
+The SDK is distributed by Git tags, such as `v0.1.1`; the README announces a registry package for later. Change the version in `src/TornadoApi/TornadoApi.csproj` and the constant `TornadoClient.SdkVersion`, run the tests, then create the tag. `dotnet pack` builds the package `TornadoApi`. The repository contains no release automation.
