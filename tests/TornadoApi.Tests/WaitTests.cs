@@ -118,4 +118,96 @@ public class WaitTests
         Assert.Equal(1, batch.SkippedEpisodes);
         Assert.Equal(new[] { TimeSpan.FromSeconds(10) }, h.Time.Delays);
     }
+
+    [Theory]
+    [InlineData("job")]
+    [InlineData("batch")]
+    public async Task RetriesOfAStatusRequestDoNotOutlastTheWaitTimeout(string kind)
+    {
+        using var h = Harness.Create();
+        h.Handler.Respond(HttpStatusCode.OK, UnfinishedJson(kind));
+        for (var i = 0; i < 4; i++)
+        {
+            h.Handler.Respond(HttpStatusCode.ServiceUnavailable, """{"error":"Service is draining","retry_after":30}""");
+        }
+
+        var error = await Assert.ThrowsAsync<TornadoWaitTimeoutException>(() => WaitAsync(h.Client, kind,
+            new WaitOptions { PollInterval = TimeSpan.FromSeconds(5), Timeout = TimeSpan.FromSeconds(40) }));
+
+        Assert.Equal("id1", error.ResourceId);
+        Assert.Equal("processing", error.LastStatus, ignoreCase: true);
+        Assert.IsType<TornadoServerException>(error.InnerException);
+        Assert.True(h.Time.GetElapsedTime(0) <= TimeSpan.FromSeconds(40), $"waited {h.Time.GetElapsedTime(0)}");
+        Assert.Equal(3, h.Handler.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData("job")]
+    [InlineData("batch")]
+    public async Task AStatusRequestThatNeverAnswersDoesNotOutlastTheWaitTimeout(string kind)
+    {
+        var handler = new StubHandler();
+        handler.Respond(HttpStatusCode.OK, UnfinishedJson(kind)).Respond(NeverAnswerAsync);
+        using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        using var client = new TornadoClient(
+            new TornadoClientOptions { ApiKey = Harness.ApiKey, RequestTimeout = Timeout.InfiniteTimeSpan }, http);
+
+        var wait = WaitAsync(client, kind,
+            new WaitOptions { PollInterval = TimeSpan.FromMilliseconds(100), Timeout = TimeSpan.FromSeconds(1) });
+        var error = await Assert.ThrowsAsync<TornadoWaitTimeoutException>(() => wait.WaitAsync(TimeSpan.FromSeconds(2)));
+
+        Assert.Equal("processing", error.LastStatus, ignoreCase: true);
+        Assert.IsType<TornadoRequestTimeoutException>(error.InnerException);
+    }
+
+    [Fact]
+    public async Task TheReadMadeAtTheLimitHasTimeToFinish()
+    {
+        using var h = Harness.Create();
+        h.Handler
+            .Respond(HttpStatusCode.OK, UnfinishedJson("job"))
+            .Respond(async (_, ct) =>
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100), ct);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JobJson("Completed", "Finished")) };
+            });
+
+        var job = await h.Client.WaitForJobAsync("id1", new WaitOptions { Timeout = TimeSpan.FromSeconds(1) });
+
+        Assert.Equal(JobStatus.Completed, job.Status);
+    }
+
+    [Fact]
+    public async Task AFailureBeforeTheLimitIsThrownAsIs()
+    {
+        using var h = Harness.Create(o => o.MaxRetries = 1);
+        h.Handler.Respond(HttpStatusCode.InternalServerError).Respond(HttpStatusCode.InternalServerError);
+
+        await Assert.ThrowsAsync<TornadoServerException>(() => h.Client.WaitForJobAsync("id1"));
+    }
+
+    [Fact]
+    public async Task AVeryLongLimitIsAccepted()
+    {
+        using var h = Harness.Create(o => o.RequestTimeout = Timeout.InfiniteTimeSpan);
+        h.Handler.Respond(HttpStatusCode.OK, JobJson("Completed", "Finished"));
+
+        var job = await h.Client.WaitForJobAsync("id1", new WaitOptions { Timeout = TimeSpan.MaxValue });
+
+        Assert.True(job.IsTerminal);
+    }
+
+    private static string UnfinishedJson(string kind) => kind == "job"
+        ? JobJson("Processing", "Downloading")
+        : """{"id":"id1","status":"processing","total_episodes":3,"completed_episodes":1,"failed_episodes":0,"skipped_episodes":0,"episode_jobs":[]}""";
+
+    private static Task WaitAsync(TornadoClient client, string kind, WaitOptions options) => kind == "job"
+        ? client.WaitForJobAsync("id1", options)
+        : client.WaitForBatchAsync("id1", options);
+
+    private static async Task<HttpResponseMessage> NeverAnswerAsync(RecordedRequest request, CancellationToken cancellationToken)
+    {
+        await Task.Delay(Timeout.Infinite, cancellationToken);
+        throw new InvalidOperationException("unreachable");
+    }
 }

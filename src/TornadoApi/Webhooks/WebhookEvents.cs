@@ -68,6 +68,20 @@ public sealed class JobWebhookEvent
     /// <summary>Release date, ISO 8601.</summary>
     [JsonPropertyName("release_date")] public string? ReleaseDate { get; init; }
 
+    /// <summary>Name of the source channel, when available (<c>job_completed</c>).</summary>
+    [JsonPropertyName("channel")] public string? Channel { get; init; }
+
+    /// <summary>
+    /// Set only when the delivered file does not start at the beginning of the video (<c>job_completed</c>); see
+    /// <see cref="Job.ContentNotice"/>.
+    /// </summary>
+    [JsonPropertyName("content_notice")] public ContentNotice? ContentNotice { get; init; }
+
+    /// <summary>
+    /// Informational: a requested conversion was not applied and the file kept its source codecs (<c>job_completed</c>).
+    /// </summary>
+    [JsonPropertyName("reencoding_notice")] public string? ReencodingNotice { get; init; }
+
     /// <summary>Storage key of the subtitles.</summary>
     [JsonPropertyName("subtitle_key")] public string? SubtitleKey { get; init; }
 

@@ -167,6 +167,9 @@ public sealed class CreateJobResponse
     public IReadOnlyList<string> JobIds =>
         EpisodeJobs ?? VideoJobs ?? (JobId is null ? Array.Empty<string>() : new[] { JobId });
 
+    /// <summary>Informational: a requested conversion will not be applied, because re-encoding requires a paid plan.</summary>
+    [JsonPropertyName("reencoding_notice")] public string? ReencodingNotice { get; init; }
+
     /// <summary>Fields this SDK version does not model.</summary>
     [JsonExtensionData] public Dictionary<string, JsonElement>? AdditionalProperties { get; set; }
 }

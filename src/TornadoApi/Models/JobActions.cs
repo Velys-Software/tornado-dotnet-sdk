@@ -35,6 +35,9 @@ public sealed class RetryJobResponse
     /// <summary>Success message.</summary>
     [JsonPropertyName("message")] public string? Message { get; init; }
 
+    /// <summary>Informational: a requested conversion will not be applied, because re-encoding requires a paid plan.</summary>
+    [JsonPropertyName("reencoding_notice")] public string? ReencodingNotice { get; init; }
+
     /// <summary>Fields this SDK version does not model.</summary>
     [JsonExtensionData] public Dictionary<string, JsonElement>? AdditionalProperties { get; set; }
 }

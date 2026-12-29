@@ -18,7 +18,7 @@ public class RequestTests
         Assert.Equal(HttpMethod.Get, request.Method);
         Assert.Equal("https://api.example.test/usage", request.Uri.ToString());
         Assert.Equal(Harness.ApiKey, request.Header("x-api-key"));
-        Assert.Equal("tornado-sdk-dotnet/0.1.0", request.Header("User-Agent"));
+        Assert.Equal("tornado-sdk-dotnet/" + TornadoClient.SdkVersion, request.Header("User-Agent"));
         Assert.Equal("application/json", request.Header("Accept"));
         Assert.Null(request.Body);
     }
@@ -210,9 +210,9 @@ public class RequestTests
         var r = h.Handler.Requests;
         Assert.Equal((HttpMethod.Delete, "/jobs/j1"), (r[0].Method, r[0].Uri.AbsolutePath));
         Assert.Equal((HttpMethod.Post, "/jobs/j1/retry"), (r[1].Method, r[1].Uri.AbsolutePath));
-        Assert.Null(r[1].Body);
+        Assert.Equal("", r[1].Body);
         Assert.Equal((HttpMethod.Delete, "/jobs/j1/file"), (r[2].Method, r[2].Uri.AbsolutePath));
-        Assert.Null(r[2].Body);
+        Assert.Equal("", r[2].Body);
         Assert.Equal((HttpMethod.Patch, "/batch/b1/jobs"), (r[3].Method, r[3].Uri.AbsolutePath));
         Assert.Equal("""{"renames":[{"job_id":"j1","filename":"01 - Introduction"}]}""", r[3].Body);
         Assert.Equal((HttpMethod.Post, "/batch/b1/start"), (r[4].Method, r[4].Uri.AbsolutePath));
@@ -243,6 +243,19 @@ public class RequestTests
         Assert.Equal("application/json", request.ContentType);
         Assert.Equal("s3", request.Json().GetProperty("storage").GetProperty("provider").GetString());
         Assert.Equal(2, response.DeletedFiles);
+    }
+
+    [Fact]
+    public async Task BulkReportsRejectedItems()
+    {
+        using var h = Harness.Create();
+        h.Handler.Respond(HttpStatusCode.Created,
+            """{"batch_id":"b1","total_jobs":1,"job_ids":["j1"],"rejected_jobs":[1]}""");
+        h.Handler.Respond(HttpStatusCode.Created, """{"batch_id":"b2","total_jobs":1,"job_ids":["j2"]}""");
+        var request = new CreateBulkJobsRequest(new[] { new BulkJobItem("https://youtu.be/a"), new BulkJobItem("https://youtu.be/b") });
+
+        Assert.Equal(new[] { 1 }, (await h.Client.CreateBulkJobsAsync(request)).RejectedJobs);
+        Assert.Empty((await h.Client.CreateBulkJobsAsync(request)).RejectedJobs);
     }
 
     [Fact]
@@ -333,6 +346,18 @@ public class RequestTests
         await Assert.ThrowsAsync<ArgumentNullException>(() => h.Client.CreateJobAsync((CreateJobRequest)null!));
         await Assert.ThrowsAsync<ArgumentException>(() => h.Client.CreateJobAsync(""));
         await Assert.ThrowsAsync<ArgumentException>(() => h.Client.GetMetadataAsync(""));
+        Assert.Empty(h.Handler.Requests);
+    }
+
+    [Theory]
+    [InlineData(".")]
+    [InlineData("..")]
+    public async Task DotSegmentsAreRefusedAsIdentifiers(string id)
+    {
+        using var h = Harness.Create();
+        await Assert.ThrowsAsync<ArgumentException>(() => h.Client.GetJobAsync(id));
+        await Assert.ThrowsAsync<ArgumentException>(() => h.Client.DeleteJobFileAsync(id));
+        await Assert.ThrowsAsync<ArgumentException>(() => h.Client.StartBatchAsync(id));
         Assert.Empty(h.Handler.Requests);
     }
 }

@@ -1,0 +1,21 @@
+name: SDK tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        dotnet: ['8.0', '11.0']
+    container: mcr.microsoft.com/dotnet/sdk:${{ matrix.dotnet }}
+    env:
+      # Each image only has its own runtime: run the net8.0 tests on it.
+      DOTNET_ROLL_FORWARD: Major
+    steps:
+      - uses: actions/checkout@v4
+      - run: dotnet format TornadoApi.sln --verify-no-changes
+      - run: dotnet test tests/TornadoApi.Tests

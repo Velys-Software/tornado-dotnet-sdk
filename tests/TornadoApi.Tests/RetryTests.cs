@@ -282,4 +282,130 @@ public class RetryTests
 
         Assert.Single(h.Handler.Requests);
     }
+
+    [Theory]
+    [InlineData(500)]
+    [InlineData(502)]
+    [InlineData(504)]
+    [InlineData(520)]
+    [InlineData(524)]
+    public async Task JobCreationIsNotRetriedWhenAGatewayAsksForARetry(int status)
+    {
+        // Such an error can follow a job that was created: its Retry-After does not make a second POST safe.
+        using var h = Harness.Create();
+        h.Handler
+            .Respond((HttpStatusCode)status, """{"title":"Bad gateway","retryable":true,"retry_after":60}""",
+                r => r.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(60)))
+            .Respond(HttpStatusCode.Created, JobCreated);
+
+        await Assert.ThrowsAsync<TornadoServerException>(() => h.Client.CreateJobAsync("https://youtu.be/x"));
+
+        Assert.Single(h.Handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("connection")]
+    [InlineData("timeout")]
+    [InlineData("server error")]
+    public async Task ACancellationWhoseAnswerWasLostIsReportedAsDone(string firstFailure)
+    {
+        using var h = Harness.Create(o => o.RequestTimeout = TimeSpan.FromMilliseconds(100));
+        LoseTheAnswer(h.Handler, firstFailure);
+        h.Handler
+            .Respond(HttpStatusCode.BadRequest, AlreadyFinished)
+            .Respond(HttpStatusCode.OK, """{"id":"j1","status":"Cancelled"}""");
+
+        var response = await h.Client.CancelJobAsync("j1");
+
+        Assert.Equal("j1", response.JobId);
+        Assert.Equal("cancelled", response.Status);
+        Assert.Equal(new[] { "DELETE", "DELETE", "GET" }, h.Handler.Requests.Select(r => r.Method.Method));
+    }
+
+    [Theory]
+    [InlineData(200, """{"id":"j1","status":"Completed"}""")]
+    [InlineData(404, "null")]
+    public async Task ARefusedCancellationIsThrownWhenTheJobIsNotCancelled(int readStatus, string readBody)
+    {
+        using var h = Harness.Create();
+        LoseTheAnswer(h.Handler, "connection");
+        h.Handler
+            .Respond(HttpStatusCode.BadRequest, AlreadyFinished)
+            .Respond((HttpStatusCode)readStatus, readBody);
+
+        var error = await Assert.ThrowsAsync<TornadoBadRequestException>(() => h.Client.CancelJobAsync("j1"));
+
+        Assert.Equal("Job cannot be cancelled (already finished)", error.ErrorCode);
+        Assert.Equal(3, h.Handler.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACancellationRefusedAtOnceIsThrownWithoutReadingTheJob(bool rateLimitedFirst)
+    {
+        using var h = Harness.Create();
+        if (rateLimitedFirst)
+        {
+            h.Handler.Respond(HttpStatusCode.TooManyRequests);
+        }
+
+        h.Handler.Respond(HttpStatusCode.BadRequest, AlreadyFinished);
+
+        await Assert.ThrowsAsync<TornadoBadRequestException>(() => h.Client.CancelJobAsync("j1"));
+
+        Assert.All(h.Handler.Requests, r => Assert.Equal(HttpMethod.Delete, r.Method));
+    }
+
+    [Fact]
+    public async Task AFileDeletionWhoseAnswerWasLostThrowsTheFirstFailure()
+    {
+        using var h = Harness.Create();
+        LoseTheAnswer(h.Handler, "connection");
+        h.Handler
+            .Respond(HttpStatusCode.ServiceUnavailable)
+            .Respond(HttpStatusCode.BadRequest, """{"error":"Job has no file to delete"}""");
+
+        await Assert.ThrowsAsync<TornadoConnectionException>(() => h.Client.DeleteJobFileAsync("j1"));
+
+        Assert.Equal(3, h.Handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task AFileDeletionRefusedAtOnceIsThrown()
+    {
+        using var h = Harness.Create();
+        h.Handler.Respond(HttpStatusCode.BadRequest, """{"error":"Job has no file to delete"}""");
+
+        await Assert.ThrowsAsync<TornadoBadRequestException>(() => h.Client.DeleteJobFileAsync("j1"));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("<html>")]
+    [InlineData("null")]
+    public async Task AConfirmedCreationWithAnUnreadableBodySaysThatTheJobExists(string body)
+    {
+        using var h = Harness.Create(o => o.RetryJobCreationOnServerError = true);
+        h.Handler.Respond(HttpStatusCode.Created, body);
+
+        var error = await Assert.ThrowsAsync<TornadoException>(() => h.Client.CreateJobAsync("https://youtu.be/x"));
+
+        Assert.Contains("was created", error.Message);
+        Assert.Contains("HTTP 201", error.Message);
+        Assert.Single(h.Handler.Requests);
+    }
+
+    private const string AlreadyFinished = """{"error":"Job cannot be cancelled (already finished)"}""";
+
+    private static void LoseTheAnswer(StubHandler handler, string failure) => _ = failure switch
+    {
+        "connection" => handler.Respond((_, _) => throw new HttpRequestException("Connection reset")),
+        "timeout" => handler.Respond(async (_, ct) =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }),
+        _ => handler.Respond(HttpStatusCode.BadGateway),
+    };
 }
