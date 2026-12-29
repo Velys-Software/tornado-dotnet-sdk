@@ -11,19 +11,22 @@ The package targets .NET 8, uses only the base class library (`HttpClient`, `Sys
 
 ## Installation
 
-Install from source. Clone the repository next to your project, then reference the SDK project:
+Install from source. Clone the repository next to your project folder, then reference the SDK project:
 
 ```bash
+# Run these from the folder that contains your project folder
 git clone --branch v0.1.1 https://github.com/Velys-Software/tornado-dotnet-sdk.git
-dotnet add YourApp.csproj reference tornado-dotnet-sdk/src/TornadoApi/TornadoApi.csproj
+dotnet add YourApp/YourApp.csproj reference tornado-dotnet-sdk/src/TornadoApi/TornadoApi.csproj
 ```
+
+Keep the clone outside the folder of `YourApp.csproj`: .NET compiles every `.cs` file under that folder.
 
 To use a package instead of a project reference, build one into a local folder and add that folder as a package source:
 
 ```bash
 dotnet pack tornado-dotnet-sdk/src/TornadoApi/TornadoApi.csproj -c Release -o ./local-packages
 dotnet nuget add source "$PWD/local-packages" --name tornado-local
-dotnet add YourApp.csproj package TornadoApi --version 0.1.1
+dotnet add YourApp/YourApp.csproj package TornadoApi --version 0.1.1
 ```
 
 Registry package coming soon.

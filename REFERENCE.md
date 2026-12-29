@@ -23,9 +23,12 @@ This page lists the main types and methods of the SDK. For a guided introduction
 ## Installation
 
 ```bash
+# Run these from the folder that contains your project folder
 git clone --branch v0.1.1 https://github.com/Velys-Software/tornado-dotnet-sdk.git
-dotnet add YourApp.csproj reference tornado-dotnet-sdk/src/TornadoApi/TornadoApi.csproj
+dotnet add YourApp/YourApp.csproj reference tornado-dotnet-sdk/src/TornadoApi/TornadoApi.csproj
 ```
+
+Keep the clone outside the folder of `YourApp.csproj`: .NET compiles every `.cs` file under that folder.
 
 - Namespace `TornadoApi`, version 0.1.1, target `net8.0`.
 - No package dependency. The [README](README.md#installation) explains how to build a local package instead.
@@ -79,7 +82,7 @@ Every method takes an optional `CancellationToken` last and returns a `Task`.
 | `GetSpotifyShowHasVideoAsync(string showId)` | `GET /spotify/show/{id}/hasVideo` | `SpotifyShowVideoInfo` |
 | `GetUsageAsync()` | `GET /usage` | `Usage` |
 
-`ListJobsOptions` has `Limit`, `Offset` and `Status`. `CreateJobResponse.IsBatch` tells whether the URL created a batch, and `JobIds` lists every job in both cases. Most response classes keep unknown fields in `AdditionalProperties`; `JobList` and `ClipFile` do not.
+`ListJobsOptions` has `Limit`, `Offset` and `Status`. `CreateJobResponse.IsBatch` tells whether the URL created a batch, and `JobIds` lists every job in both cases. Most response classes keep unknown fields in `AdditionalProperties`; `JobList`, `BatchEpisode` and `ClipFile` do not.
 
 The SDK does not manage account settings (saved destinations, notifications); use the dashboard.
 
@@ -138,7 +141,7 @@ The main properties of `Job` are:
 | `SubtitleUrl` | Delivery URL of the subtitles |
 | `ThumbnailUrl` | Delivery URL of the thumbnail |
 | `ClipFiles` | One entry per clip, in request order |
-| `ContentNotice` | Set when the file does not start at the beginning of the video |
+| `ContentNotice` | Set on a full-video job whose file starts later than the video, because the first part of a live replay could not be retrieved |
 | `ReencodingNotice` | Set when the file was delivered without the conversion asked for |
 | `FileSize` | Size of the delivered file, in bytes |
 | `Error` | Human-readable reason; the text can change |
@@ -228,7 +231,7 @@ The option is `RetryJobCreationOnServerError`. Turning it on can create a job tw
 
 This table describes the retries made by the SDK. If the handlers of your own `HttpClient` also retry, exclude `POST` and `DELETE`: they send the request again below the SDK, which cannot prevent it, and each repeated `POST` **can create and bill another job**. The [README](README.md) shows a safe setup.
 
-When the API accepted a creation but the answer was cut, nothing is sent again, even with the option on. The error says that the job was created: find its ID with `ListJobsAsync`.
+Once a success status has arrived for a creation, nothing is sent again, even with the option on and even if the rest of the answer is cut. The error says that the job was created: find its ID with `ListJobsAsync`.
 
 When the answer to `CancelJobAsync` or `DeleteJobFileAsync` is lost, the next attempt can get a 400 because the first one worked. `CancelJobAsync` then reads the job once and succeeds if it is `Cancelled`. `DeleteJobFileAsync` throws the first failure, not the misleading 400.
 
